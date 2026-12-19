@@ -2091,36 +2091,43 @@ async function showPosition(chatId, userId, network, token, prefix = '') {
     ]);
     return;
   }
-  const lines = [
-    `${prefix ? `${prefix}\n\n` : ''}<b>$${esc(token.ticker)} position</b>`,
-    '',
-    `Network: <b>${NETWORK_MAP[network].label}</b>`,
-    `Issuer (CA):\n<code>${token.issuer}</code>`,
-    `Your tokens: <b>${fmtAmount(position.tokenBalance)} ${esc(token.ticker)}</b>`,
-    `Your XRP: <b>${fmtDrops(position.xrpDrops)} XRP</b>`,
-  ];
-  if (position.spotXrp !== null) {
-    lines.push(`Pool price: <b>${fmtAmount(position.spotXrp)} XRP</b> per ${esc(token.ticker)}`);
-    lines.push(`Position value: ~<b>${fmtAmount(position.estimatedXrp)} XRP</b>`);
-    lines.push(`Pool: ${fmtAmount(position.poolXrp)} XRP / ${fmtToken(position.poolTokens)} ${esc(token.ticker)}`);
-  } else {
-    lines.push('Pool: not available');
+  try {
+    const lines = [
+      `${prefix ? `${prefix}\n\n` : ''}<b>$${esc(token.ticker)} position</b>`,
+      '',
+      `Network: <b>${NETWORK_MAP[network].label}</b>`,
+      `Issuer (CA):\n<code>${token.issuer}</code>`,
+      `Your tokens: <b>${fmtAmount(position.tokenBalance)} ${esc(token.ticker)}</b>`,
+      `Your XRP: <b>${fmtDrops(position.xrpDrops)} XRP</b>`,
+    ];
+    if (position.spotXrp !== null) {
+      lines.push(`Pool price: <b>${fmtAmount(position.spotXrp)} XRP</b> per ${esc(token.ticker)}`);
+      lines.push(`Position value: ~<b>${fmtAmount(position.estimatedXrp)} XRP</b>`);
+      lines.push(`Pool: ${fmtAmount(position.poolXrp)} XRP / ${fmtToken(position.poolTokens)} ${esc(token.ticker)}`);
+    } else {
+      lines.push('Pool: not available');
+    }
+    lines.push(
+      `Auto slippage: buy <b>${fmtPercent(slip.buy)}</b> · sell <b>${fmtPercent(slip.sell)}</b>`,
+    );
+    const tradeFeePercent = token?.source === 'external' || token?.owner === token?.issuer ? 0 : DEV_TRADE_FEE_PERCENT;
+    lines.push(`Dev trade fee: <b>${fmtPercent(tradeFeePercent)}</b> per trade`);
+    const keyboard = [];
+    if (position.tokenBalance > 0) {
+      keyboard.push([btn('Buy XRP', `trade:buy:${token.id}`), btn('Sell 25%', `trade:sell:${token.id}:25`)]);
+      keyboard.push([btn('Sell 50%', `trade:sell:${token.id}:50`), btn('Sell 100%', `trade:sell:${token.id}:100`)]);
+      keyboard.push([btn('Sell amount', `trade:sellcustom:${token.id}`)]);
+    } else {
+      keyboard.push([btn('Buy XRP', `trade:buy:${token.id}`)]);
+    }
+    keyboard.push([btn('Refresh', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')]);
+    await sendMessage(chatId, lines.join('\n'), keyboard);
+  } catch (error) {
+    console.error('[bot] showPosition failed:', error);
+    await sendMessage(chatId, `Could not show this token: ${esc(error?.message || 'unknown error')}`, [
+      [btn('Try again', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+    ]);
   }
-  lines.push(
-    `Auto slippage: buy <b>${fmtPercent(slip.buy)}</b> · sell <b>${fmtPercent(slip.sell)}</b>`,
-  );
-  const tradeFeePercent = token?.source === 'external' || token?.owner === token?.issuer ? 0 : DEV_TRADE_FEE_PERCENT;
-  lines.push(`Dev trade fee: <b>${fmtPercent(tradeFeePercent)}</b> per trade`);
-  const keyboard = [];
-  if (position.tokenBalance > 0) {
-    keyboard.push([btn('Buy XRP', `trade:buy:${token.id}`), btn('Sell 25%', `trade:sell:${token.id}:25`)]);
-    keyboard.push([btn('Sell 50%', `trade:sell:${token.id}:50`), btn('Sell 100%', `trade:sell:${token.id}:100`)]);
-    keyboard.push([btn('Sell amount', `trade:sellcustom:${token.id}`)]);
-  } else {
-    keyboard.push([btn('Buy XRP', `trade:buy:${token.id}`)]);
-  }
-  keyboard.push([btn('Refresh', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, lines.join('\n'), keyboard);
 }
 
 function decodeCurrencyCode(code) {
@@ -2252,65 +2259,74 @@ async function handleTokenAddress(chatId, userId, network, raw) {
     return;
   }
   resetSession(userId, network);
-  const launched = getToken(network, ref.issuer);
-  if (launched && (!ref.currencyCode || ref.currencyCode === launched.currencyCode)) {
-    await showPosition(chatId, userId, network, launched);
-    return;
-  }
-  if (ref.currencyCode) {
-    let token;
-    try {
-      token = await buildExternalToken(network, ref.issuer, ref.currencyCode);
-    } catch (error) {
-      await sendMessage(
-        chatId,
-        `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
-        [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
-      );
-      return;
-    }
-    await showPosition(chatId, userId, network, token);
-    return;
-  }
-  let currencies = [];
   try {
-    currencies = await fetchIssuerCurrencies(network, ref.issuer);
-  } catch (error) {
-    await sendMessage(
-      chatId,
-      `Could not read tokens for this issuer: ${esc(error?.message || 'ledger error')}`,
-      [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
-    );
-    return;
-  }
-  if (!currencies.length) {
-    await sendMessage(
-      chatId,
-      `No tokens found for <code>${esc(ref.issuer)}</code> on ${NETWORK_MAP[network].label}.`,
-      [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
-    );
-    return;
-  }
-  if (currencies.length === 1) {
-    let token;
+    const launched = getToken(network, ref.issuer);
+    if (launched && (!ref.currencyCode || ref.currencyCode === launched.currencyCode)) {
+      await showPosition(chatId, userId, network, launched);
+      return;
+    }
+    if (ref.currencyCode) {
+      let token;
+      try {
+        token = await buildExternalToken(network, ref.issuer, ref.currencyCode);
+      } catch (error) {
+        await sendMessage(
+          chatId,
+          `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
+          [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+        );
+        return;
+      }
+      await showPosition(chatId, userId, network, token);
+      return;
+    }
+    let currencies = [];
     try {
-      token = await buildExternalToken(network, ref.issuer, currencies[0]);
+      currencies = await fetchIssuerCurrencies(network, ref.issuer);
     } catch (error) {
       await sendMessage(
         chatId,
-        `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
+        `Could not read tokens for this issuer: ${esc(error?.message || 'ledger error')}`,
         [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
       );
       return;
     }
-    await showPosition(chatId, userId, network, token);
-    return;
+    if (!currencies.length) {
+      await sendMessage(
+        chatId,
+        `No tokens found for <code>${esc(ref.issuer)}</code> on ${NETWORK_MAP[network].label}.`,
+        [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+      );
+      return;
+    }
+    if (currencies.length === 1) {
+      let token;
+      try {
+        token = await buildExternalToken(network, ref.issuer, currencies[0]);
+      } catch (error) {
+        await sendMessage(
+          chatId,
+          `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
+          [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+        );
+        return;
+      }
+      await showPosition(chatId, userId, network, token);
+      return;
+    }
+    const lines = ['This issuer has more than one token. Send one of these:', ''];
+    for (const code of currencies) {
+      lines.push(`<code>${esc(ref.issuer)}:${esc(code)}</code>  (${esc(decodeCurrencyCode(code))})`);
+    }
+    await sendMessage(chatId, lines.join('\n'), [[btn('Cancel', 'trade:cancel')]]);
+  } catch (error) {
+    console.error('[bot] handleTokenAddress failed:', error);
+    await sendMessage(
+      chatId,
+      `Could not trade this token: ${esc(error?.message || 'unknown error')}`,
+      [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+    );
   }
-  const lines = ['This issuer has more than one token. Send one of these:', ''];
-  for (const code of currencies) {
-    lines.push(`<code>${esc(ref.issuer)}:${esc(code)}</code>  (${esc(decodeCurrencyCode(code))})`);
-  }
-  await sendMessage(chatId, lines.join('\n'), [[btn('Cancel', 'trade:cancel')]]);
 }
 
 async function promptBuy(chatId, userId, network, token) {
@@ -3304,7 +3320,7 @@ async function handleUpdate(update) {
     const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
     if (chatId) {
       try {
-        await sendMessage(chatId, 'Something went wrong. Try again, or send /cancel.', [
+        await sendMessage(chatId, `Something went wrong: ${esc(error?.message || 'unknown error')}. Try again, or send /cancel.`, [
           [btn('Main menu', 'menu:home')],
         ]);
       } catch {

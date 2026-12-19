@@ -24,8 +24,10 @@ export const MAX_LIQUIDITY_XRP = 1_000_000_000;
 export const MIN_SUPPLY = 1n;
 export const MAX_SUPPLY = 1_000_000_000_000_000n;
 
+// Use the persistent /data folder when it exists (Docker and FadeHost).
 export const DB_PATH =
-  process.env.EMBER_DB_PATH ?? path.join(here, 'data', 'ember.sqlite');
+  process.env.EMBER_DB_PATH ??
+  (fs.existsSync('/data') ? '/data/ember.sqlite' : path.join(here, 'data', 'ember.sqlite'));
 
 export const AUTH_STATEMENTS = {
   launch: 'Authorize Ember to register this token launch in its public registry.',

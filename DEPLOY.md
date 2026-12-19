@@ -62,6 +62,25 @@ Data is kept in the `ember-data` Docker volume.
 - Open no ports. The bot only makes outgoing connections.
 - Run one bot copy for each `TELEGRAM_BOT_TOKEN`. Stop the old copy before you start a new one, or Telegram sends updates to both.
 
+## Free host with no card: FadeHost
+
+FadeHost gives one free bot with no credit card: 256 MB RAM, 0.25 CPU, 3 GB disk in `/data`, always on.
+It runs long polling, so the bot needs no port or web address.
+
+1. Make an account at https://laplace.fadehost.com/register and verify your email.
+2. Choose **Host something → Telegram bot → Your own repository**.
+3. Set the repository to `https://github.com/TheTribeCorp/Emberlaunchpad`.
+4. Set the start command to `node server/bot.mjs`, and the build command to `npm ci --omit=dev`.
+5. Add these environment variables:
+   - `TELEGRAM_BOT_TOKEN` = your token from @BotFather
+   - `EMBER_SECRET_KEY` = 64 random hex characters from `openssl rand -hex 32`
+   - `EMBER_BOT_NETWORK` = `testnet` or `mainnet`
+   - `EMBER_DB_PATH` = `/data/ember.sqlite`
+6. Choose the **Free** plan and deploy.
+7. Open the live console. You should see: `Ember bot @Emberlaunchbot is running (long polling).`
+
+The database defaults to `/data/ember.sqlite` when `/data` exists. Keep `EMBER_SECRET_KEY` safe and never change it after wallets exist.
+
 ## Move data from another machine (optional)
 
 Stop the bot, then copy the SQLite file into the volume.

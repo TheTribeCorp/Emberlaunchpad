@@ -182,6 +182,13 @@ db.exec(`
     tx_hash TEXT,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS external_token_aliases (
+    alias TEXT PRIMARY KEY,
+    token_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_external_token_aliases_token_id ON external_token_aliases(token_id);
 `);
 
 function ensureColumn(table, name, ddl) {
@@ -684,4 +691,23 @@ export function setSetting(key, value) {
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
   ).run(key, String(value), new Date().toISOString());
+}
+
+/* ---------- External token aliases ---------- */
+
+export function getExternalTokenId(alias) {
+  const row = db.prepare('SELECT token_id FROM external_token_aliases WHERE alias = ?').get(alias);
+  return row ? row.token_id : null;
+}
+
+export function getExternalTokenAlias(tokenId) {
+  const row = db.prepare('SELECT alias FROM external_token_aliases WHERE token_id = ?').get(tokenId);
+  return row ? row.alias : null;
+}
+
+export function saveExternalTokenAlias(alias, tokenId) {
+  db.prepare(
+    `INSERT INTO external_token_aliases (alias, token_id, created_at) VALUES (?, ?, ?)
+     ON CONFLICT(alias) DO UPDATE SET token_id = excluded.token_id`,
+  ).run(alias, tokenId, new Date().toISOString());
 }

@@ -34,6 +34,8 @@ import {
   getBotSession,
   getBotWallet,
   getDevEscrow,
+  getExternalTokenAlias,
+  getExternalTokenId,
   getFeeTotals,
   getFundRequest,
   getSetting,
@@ -45,6 +47,7 @@ import {
   saveBotWallet,
   insertFundRequest,
   insertToken,
+  saveExternalTokenAlias,
   listDevEarningsByOwner,
   listDevEscrowsByUser,
   listPendingDevEscrows,
@@ -2160,8 +2163,9 @@ async function fetchIssuerCurrencies(network, issuer) {
 
 async function buildExternalToken(network, issuer, currencyCode) {
   const code = String(currencyCode).toUpperCase();
+  const fullId = `ext:${network}:${issuer}:${code}`;
   const token = {
-    id: `ext:${network}:${issuer}:${code}`,
+    id: fullId,
     network,
     issuer,
     owner: issuer,
@@ -2200,14 +2204,32 @@ async function buildExternalToken(network, issuer, currencyCode) {
   token.liquidityXrp = String(amm.xrpDrops / 1_000_000);
   token.tradingFee = amm.tradingFee;
   token.supply = String(amm.tokenReserve);
+  const alias = getOrCreateExternalAlias(fullId);
+  token.id = alias;
   return token;
+}
+
+function getOrCreateExternalAlias(fullId) {
+  const existing = getExternalTokenAlias(fullId);
+  if (existing) return existing;
+  let alias;
+  do {
+    alias = `x${crypto.randomBytes(6).toString('hex')}`;
+  } while (getExternalTokenId(alias));
+  saveExternalTokenAlias(alias, fullId);
+  return alias;
 }
 
 async function resolveToken(id) {
   const token = getTokenById(id);
   if (token) return token;
-  if (typeof id !== 'string' || !id.startsWith('ext:')) return null;
-  const parts = id.split(':');
+  let fullId = id;
+  if (typeof id === 'string' && !id.startsWith('ext:')) {
+    const mapped = getExternalTokenId(id);
+    if (mapped) fullId = mapped;
+  }
+  if (typeof fullId !== 'string' || !fullId.startsWith('ext:')) return null;
+  const parts = fullId.split(':');
   const currencyCode = parts.pop();
   const issuer = parts.slice(2).join(':');
   const net = parts[1];

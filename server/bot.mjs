@@ -2745,9 +2745,16 @@ async function handleCommand(chatId, userId, network, command, args) {
     case 'tokens':
       await showMyTokens(chatId, userId, network);
       return;
-    case 'trade':
+    case 'trade': {
+      const tradeArg = String(args[0] ?? '').trim();
+      const tradeIssuer = tradeArg.split(/[:/\s]/)[0];
+      if (tradeArg && isAddress(tradeIssuer)) {
+        await handleTokenAddress(chatId, userId, network, tradeArg);
+        return;
+      }
       await sendTradePrompt(chatId, userId, network);
       return;
+    }
     case 'earnings':
       await sendEarnings(chatId, userId, network);
       return;

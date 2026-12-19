@@ -187,6 +187,35 @@ async function getAmm(client, token) {
   return { xrpDrops, tokenReserve, feeRate };
 }
 
+/** Raw AMM summary for any token, including its on-chain trading fee. */
+export async function ammSummary(network, token) {
+  return withClient(network, async (client) => {
+    let response;
+    try {
+      response = await client.request({
+        command: 'amm_info',
+        asset: { currency: 'XRP' },
+        asset2: { currency: token.currencyCode, issuer: token.issuer },
+        ledger_index: 'validated',
+      });
+    } catch (error) {
+      const code = error?.data?.error ?? error?.message ?? '';
+      if (/actNotFound|ammNotFound/i.test(String(code))) {
+        throw new Error('The XRP pool for this token was not found.');
+      }
+      throw error;
+    }
+    const amm = response.result?.amm;
+    if (!amm) throw new Error('The XRP pool for this token was not found.');
+    const xrpDrops = Number(amm.amount);
+    const tokenReserve = Number(amm.amount2?.value);
+    if (!Number.isFinite(xrpDrops) || !Number.isFinite(tokenReserve) || xrpDrops <= 0 || tokenReserve <= 0) {
+      throw new Error('The XRP pool for this token has no liquidity.');
+    }
+    return { xrpDrops, tokenReserve, tradingFee: Number(amm.trading_fee ?? 0) };
+  });
+}
+
 /** Constant-product quote for buying tokens with XRP (before slippage). */
 export function quoteBuy(amm, xrpDrops, slippagePercent) {
   const xIn = xrpDrops * (1 - amm.feeRate);
@@ -263,7 +292,10 @@ export async function buyToken({ network, wallet, token, xrpAmount, traderTelegr
   }
   const slippage = resolveSlippage(token).buy;
   // The dev fee comes out of the XRP the buyer spends. Trading your own token has no fee.
-  const devFeeDrops = wallet.address === token.owner ? 0n : devFeeDropsFor(drops);
+  const devFeeDrops =
+    wallet.address === token.owner || token?.source === 'external' || token?.owner === token?.issuer
+      ? 0n
+      : devFeeDropsFor(drops);
   const tradeDrops = drops - devFeeDrops;
   if (tradeDrops <= 0n) throw new Error('Buy amount is too small after the dev fee.');
 
@@ -393,7 +425,10 @@ export async function sellToken({ network, wallet, token, amount, traderTelegram
     const grossDrops = afterOfferDrops > beforeDrops ? afterOfferDrops - beforeDrops : 0n;
 
     // Pay the developer their 0.5% fee from the XRP this sale received.
-    const devFeeDrops = wallet.address === token.owner ? 0n : devFeeDropsFor(grossDrops);
+    const devFeeDrops =
+      wallet.address === token.owner || token?.source === 'external' || token?.owner === token?.issuer
+        ? 0n
+        : devFeeDropsFor(grossDrops);
     let devFeeTxHash = null;
     let devFeeError = null;
     if (devFeeDrops > 0n) {

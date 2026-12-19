@@ -10,7 +10,7 @@
  * Run:  TELEGRAM_BOT_TOKEN=... npm run bot
  */
 import crypto from 'node:crypto';
-import { Wallet } from 'xrpl';
+import { Wallet, Client } from 'xrpl';
 import { generateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import {
@@ -63,6 +63,7 @@ import {
   MAX_BUY_XRP,
   MIN_BUY_XRP,
   autoSlippagePercent,
+  ammSummary,
   buyToken,
   resolveSlippage,
   sellToken,
@@ -716,14 +717,14 @@ async function handleUnlockText(chatId, userId, network, session, text, msg) {
     return;
   }
   if (pending.then === 'buy') {
-    const token = getTokenById(pending.tokenId);
+    const token = await resolveToken(pending.tokenId);
     if (token) {
       await executeBuy(chatId, userId, network, token, pending.amount);
       return;
     }
   }
   if (pending.then === 'sell') {
-    const token = getTokenById(pending.tokenId);
+    const token = await resolveToken(pending.tokenId);
     if (token) {
       await executeSell(chatId, userId, network, token, pending.amount);
       return;
@@ -2105,7 +2106,8 @@ async function showPosition(chatId, userId, network, token, prefix = '') {
   lines.push(
     `Auto slippage: buy <b>${fmtPercent(slip.buy)}</b> · sell <b>${fmtPercent(slip.sell)}</b>`,
   );
-  lines.push(`Dev trade fee: <b>${fmtPercent(DEV_TRADE_FEE_PERCENT)}</b> per trade`);
+  const tradeFeePercent = token?.source === 'external' || token?.owner === token?.issuer ? 0 : DEV_TRADE_FEE_PERCENT;
+  lines.push(`Dev trade fee: <b>${fmtPercent(tradeFeePercent)}</b> per trade`);
   const keyboard = [];
   if (position.tokenBalance > 0) {
     keyboard.push([btn('Buy XRP', `trade:buy:${token.id}`), btn('Sell 25%', `trade:sell:${token.id}:25`)]);
@@ -2118,20 +2120,175 @@ async function showPosition(chatId, userId, network, token, prefix = '') {
   await sendMessage(chatId, lines.join('\n'), keyboard);
 }
 
+function decodeCurrencyCode(code) {
+  const raw = String(code ?? '').trim();
+  if (/^[A-Za-z]{3}$/.test(raw)) return raw.toUpperCase();
+  if (/^[0-9A-Fa-f]{40}$/.test(raw)) {
+    try {
+      const text = Buffer.from(raw, 'hex').toString('utf8').replace(/\u0000+$/g, '').trim();
+      if (text) return text;
+    } catch {
+      /* fall through */
+    }
+    return raw.toUpperCase();
+  }
+  return raw;
+}
+
+function parseTokenRef(raw) {
+  const value = String(raw ?? '').trim();
+  const match = value.match(/^(r[1-9A-HJ-NP-Za-km-z]{24,34})(?:[:/\s]+([A-Za-z0-9]{3}|[0-9A-Fa-f]{40}))?$/);
+  if (!match) return null;
+  return { issuer: match[1], currencyCode: match[2] ? match[2].toUpperCase() : null };
+}
+
+async function fetchIssuerCurrencies(network, issuer) {
+  const client = new Client(NETWORK_MAP[network].wss);
+  await client.connect();
+  try {
+    const response = await client.request({ command: 'gateway_balances', account: issuer, ledger_index: 'validated' });
+    const obligations = response.result?.obligations ?? {};
+    return Object.keys(obligations);
+  } finally {
+    try {
+      await client.disconnect();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function buildExternalToken(network, issuer, currencyCode) {
+  const code = String(currencyCode).toUpperCase();
+  const token = {
+    id: `ext:${network}:${issuer}:${code}`,
+    network,
+    issuer,
+    owner: issuer,
+    pool: '',
+    name: decodeCurrencyCode(code),
+    ticker: decodeCurrencyCode(code),
+    description: '',
+    logoUrl: null,
+    bannerUrl: null,
+    website: null,
+    twitter: null,
+    telegram: null,
+    supply: '0',
+    liquidityXrp: '0',
+    devPercent: 0,
+    poolPercent: 100,
+    tradingFee: 0,
+    currencyCode: code,
+    lpTokenCurrency: '',
+    lpTokenIssuer: '',
+    txs: {},
+    ammCreateHash: '',
+    feePercent: 0,
+    feeXrp: '0',
+    feeDrops: '0',
+    feeTxHash: null,
+    feeAddress: null,
+    source: 'external',
+    telegramUserId: null,
+    buySlippage: null,
+    sellSlippage: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const amm = await ammSummary(network, token);
+  token.liquidityXrp = String(amm.xrpDrops / 1_000_000);
+  token.tradingFee = amm.tradingFee;
+  token.supply = String(amm.tokenReserve);
+  return token;
+}
+
+async function resolveToken(id) {
+  const token = getTokenById(id);
+  if (token) return token;
+  if (typeof id !== 'string' || !id.startsWith('ext:')) return null;
+  const parts = id.split(':');
+  const currencyCode = parts.pop();
+  const issuer = parts.slice(2).join(':');
+  const net = parts[1];
+  if (!isNetwork(net) || !isAddress(issuer) || !currencyCode) return null;
+  try {
+    return await buildExternalToken(net, issuer, currencyCode);
+  } catch {
+    return null;
+  }
+}
+
 async function handleTokenAddress(chatId, userId, network, raw) {
-  const address = String(raw ?? '').trim();
-  resetSession(userId, network);
-  const token = getToken(network, address);
-  if (!token) {
+  const ref = parseTokenRef(raw);
+  if (!ref || !isAddress(ref.issuer)) {
     await sendMessage(
       chatId,
-      `No token from <code>${esc(address)}</code> is in the Ember list on ${NETWORK_MAP[network].label}. ` +
-        `Check the address and the network (${NETWORK_MAP[network].label}).`,
+      'Send a valid issuer address (CA). You can also send issuer:currency, for example <code>r...:USD</code>.',
+      [[btn('Cancel', 'trade:cancel')]],
+    );
+    return;
+  }
+  resetSession(userId, network);
+  const launched = getToken(network, ref.issuer);
+  if (launched && (!ref.currencyCode || ref.currencyCode === launched.currencyCode)) {
+    await showPosition(chatId, userId, network, launched);
+    return;
+  }
+  if (ref.currencyCode) {
+    let token;
+    try {
+      token = await buildExternalToken(network, ref.issuer, ref.currencyCode);
+    } catch (error) {
+      await sendMessage(
+        chatId,
+        `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
+        [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+      );
+      return;
+    }
+    await showPosition(chatId, userId, network, token);
+    return;
+  }
+  let currencies = [];
+  try {
+    currencies = await fetchIssuerCurrencies(network, ref.issuer);
+  } catch (error) {
+    await sendMessage(
+      chatId,
+      `Could not read tokens for this issuer: ${esc(error?.message || 'ledger error')}`,
       [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
     );
     return;
   }
-  await showPosition(chatId, userId, network, token);
+  if (!currencies.length) {
+    await sendMessage(
+      chatId,
+      `No tokens found for <code>${esc(ref.issuer)}</code> on ${NETWORK_MAP[network].label}.`,
+      [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+    );
+    return;
+  }
+  if (currencies.length === 1) {
+    let token;
+    try {
+      token = await buildExternalToken(network, ref.issuer, currencies[0]);
+    } catch (error) {
+      await sendMessage(
+        chatId,
+        `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
+        [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+      );
+      return;
+    }
+    await showPosition(chatId, userId, network, token);
+    return;
+  }
+  const lines = ['This issuer has more than one token. Send one of these:', ''];
+  for (const code of currencies) {
+    lines.push(`<code>${esc(ref.issuer)}:${esc(code)}</code>  (${esc(decodeCurrencyCode(code))})`);
+  }
+  await sendMessage(chatId, lines.join('\n'), [[btn('Cancel', 'trade:cancel')]]);
 }
 
 async function promptBuy(chatId, userId, network, token) {
@@ -2292,7 +2449,7 @@ async function sellByPercent(chatId, userId, network, token, percent) {
 async function handleTradeText(chatId, userId, session, text) {
   const trade = session.trade ?? {};
   const network = session.network;
-  const token = trade.tokenId ? getTokenById(trade.tokenId) : null;
+  const token = trade.tokenId ? await resolveToken(trade.tokenId) : null;
   if (trade.stage === 'ca' || !trade.stage) {
     if (isAddress(String(text).trim())) {
       await handleTokenAddress(chatId, userId, network, text);
@@ -2819,7 +2976,7 @@ async function handleCallback(cb) {
   }
   if (data.startsWith('trade:pos:')) {
     await answerCallback(cb.id);
-    const token = getTokenById(data.slice('trade:pos:'.length));
+    const token = await resolveToken(data.slice('trade:pos:'.length));
     if (!token) {
       await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
       return;
@@ -2829,7 +2986,7 @@ async function handleCallback(cb) {
   }
   if (data.startsWith('trade:buy:')) {
     await answerCallback(cb.id);
-    const token = getTokenById(data.slice('trade:buy:'.length));
+    const token = await resolveToken(data.slice('trade:buy:'.length));
     if (!token) {
       await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
       return;
@@ -2840,7 +2997,7 @@ async function handleCallback(cb) {
   if (data.startsWith('trade:buyq:')) {
     await answerCallback(cb.id);
     const parts = data.slice('trade:buyq:'.length).split(':');
-    const token = getTokenById(parts[0]);
+    const token = await resolveToken(parts[0]);
     if (!token) {
       await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
       return;
@@ -2850,7 +3007,7 @@ async function handleCallback(cb) {
   }
   if (data.startsWith('trade:sellcustom:')) {
     await answerCallback(cb.id);
-    const token = getTokenById(data.slice('trade:sellcustom:'.length));
+    const token = await resolveToken(data.slice('trade:sellcustom:'.length));
     if (!token) {
       await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
       return;
@@ -2866,7 +3023,7 @@ async function handleCallback(cb) {
       await sendMessage(chatId, 'Unknown trade action.', [[btn('Main menu', 'menu:home')]]);
       return;
     }
-    const token = getTokenById(rest.slice(0, split));
+    const token = await resolveToken(rest.slice(0, split));
     const percent = Number(rest.slice(split + 1));
     if (!token || !Number.isFinite(percent) || percent <= 0 || percent > 100) {
       await sendMessage(chatId, 'Unknown trade action.', [[btn('Main menu', 'menu:home')]]);

@@ -509,7 +509,11 @@ async function sendMainMenu(chatId, userId, network, prefix = '') {
     'Launch a token from Telegram. LP is locked and the issuer and LP keys are burned at launch.\n\n' +
     `Network: <b>${NETWORK_MAP[network].label}</b>\n` +
     `Wallet: ${wallet ? `<code>${wallet.address}</code>` : 'not created yet'}\n` +
-    `Launch fee: <b>${LAUNCH_FEE_PERCENT}%</b> of the XRP you add to the pool.`;
+    `Launch fee: <b>${LAUNCH_FEE_PERCENT}%</b> of the XRP you add to the pool.\n\n` +
+    '<b>Community</b>\n' +
+    'X: https://x.com/emberlaunchbot\n' +
+    'Telegram: https://t.me/emberlaunchpad\n' +
+    'Bot: https://t.me/Emberlaunchbot';;
   await sendMessage(chatId, text, mainMenu(userId, network));
 }
 
@@ -543,7 +547,11 @@ async function sendHelp(chatId, userId, network) {
     '<b>Wallet keys:</b> the bot does not save your key on the server. It shows your 12-word phrase and private key once, when it creates the wallet. ' +
     'Save them yourself. The bot keeps the key in memory only while you use it, and removes it on /lock or after 30 minutes without use. ' +
     'After a restart it asks for the key again before launch or trade.\n\n' +
-    '<b>Locks:</b> the issuer and LP accounts are blackholed at launch. The pool can never be withdrawn.';
+    '<b>Locks:</b> the issuer and LP accounts are blackholed at launch. The pool can never be withdrawn.\n\n' +
+    '<b>Community</b>\n' +
+    'X: https://x.com/emberlaunchbot\n' +
+    'Telegram: https://t.me/emberlaunchpad\n' +
+    'Bot: https://t.me/Emberlaunchbot';
   await sendMessage(chatId, text, [
     [btn('Create / view wallet', 'menu:wallet'), btn('Launch token', 'menu:launch')],
     [btn('Main menu', 'menu:home')],

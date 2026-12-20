@@ -14,6 +14,7 @@ import { Wallet, Client } from 'xrpl';
 import { generateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import {
+  DB_PATH,
   DEV_TRADE_FEE_PERCENT,
   LAUNCH_DOMAIN,
   LAUNCH_FEE_PERCENT,
@@ -53,6 +54,7 @@ import {
   listDevEscrowsByUser,
   listPendingDevEscrows,
   listPendingFundRequests,
+  listTokens,
   listTokensByOwner,
   markFundRequestFunded,
   markFundRequestNotified,
@@ -3581,6 +3583,11 @@ async function main() {
 
   console.log(`Ember bot @${botInfo.username ?? 'unknown'} is running (long polling).`);
   console.log(`Default network: ${NETWORK_MAP[DEFAULT_NETWORK].label}.`);
+  try {
+    console.log(`[db] database: ${DB_PATH} (${listTokens().length} token(s) stored).`);
+  } catch (error) {
+    console.warn('[db] could not read token count:', error?.message ?? error);
+  }
   if (TOML_REGISTRY_ENABLED) {
     console.log(`[registry] TOML sync is on for https://${LAUNCH_DOMAIN}/.well-known/xrp-ledger.toml`);
   } else {

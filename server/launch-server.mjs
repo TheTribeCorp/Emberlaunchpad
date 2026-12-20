@@ -1,9 +1,11 @@
 import { Client, Wallet } from 'xrpl';
 import {
   BLACKHOLE_ADDRESS,
+  LAUNCH_DOMAIN,
   MAX_SUPPLY,
   MIN_SUPPLY,
   NETWORK_MAP,
+  domainToHex,
   dropsToXrpString,
   isAddress,
   launchFeeDrops,
@@ -183,6 +185,7 @@ export async function executeServerLaunch(input, onStep) {
   if (!isAddress(input.feeAddress)) throw new ServerLaunchError('The fee wallet address is not valid.', null, {});
   if (!(input.wallet instanceof Wallet)) throw new ServerLaunchError('The bot wallet is not available.', null, {});
 
+  const launchDomain = LAUNCH_DOMAIN;
   const feeDrops = launchFeeDrops(liquidity.drops);
   const currencyCode = tickerToCurrency(ticker);
   const { dev: devTokens, pool: poolTokens } = splitSupply(supply, devPercent);
@@ -426,6 +429,17 @@ export async function executeServerLaunch(input, onStep) {
         submitLocalTx(client, issuerWallet, {
           TransactionType: 'AccountSet',
           SetFlag: 17, // asfAllowTrustLineLocking
+        }),
+      );
+    }
+
+    // Link the issuer account to the launchpad domain. This must happen
+    // before the issuer master key is disabled.
+    if (launchDomain) {
+      await run('issuerDomain', () =>
+        submitLocalTx(client, issuerWallet, {
+          TransactionType: 'AccountSet',
+          Domain: domainToHex(launchDomain),
         }),
       );
     }

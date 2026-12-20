@@ -21,6 +21,7 @@ const DB_PATH = path.join(ROOT, 'server', 'data', 'bot-test.sqlite');
 const USER_ID = 99001122;
 const TRADER_ID = 99001133;
 const BOT_TOKEN = '123456:TEST_TOKEN';
+const LAUNCH_DOMAIN = 'emberlaunchpad.test';
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3ZUwAAAABJRU5ErkJggg==',
   'base64',
@@ -264,6 +265,7 @@ async function main() {
       EMBER_BOT_NETWORK: 'testnet',
       EMBER_DB_PATH: DB_PATH,
       EMBER_SECRET_KEY: '11'.repeat(32),
+      EMBER_LAUNCH_DOMAIN: LAUNCH_DOMAIN,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -530,7 +532,8 @@ async function main() {
     ['logo', Boolean(token.logo_url?.startsWith('/api/assets/'))],
     ['website', token.website === 'https://example.com/bot'],
     ['telegram link', token.telegram === 'https://t.me/ember_bot_test'],
-    ['15 transactions', Object.keys(txs).length === 15],
+    ['16 transactions', Object.keys(txs).length === 16],
+    ['issuer domain tx', Boolean(txs.issuerDomain)],
     ['issuer lock tx', Boolean(txs.issuerLock)],
     ['dev escrow tx', Boolean(txs.devEscrow)],
     ['buy slippage auto', Number(token.buy_slippage) === 10],
@@ -555,7 +558,26 @@ async function main() {
   if (feeMeta?.TransactionResult !== 'tesSUCCESS' || feeTx.validated !== true) {
     throw new Error('Fee payment is not validated on-chain.');
   }
-  console.log('PASS registry row, logo, 15 transactions, slippage and the on-chain 10% fee payment all match.');
+  console.log('PASS registry row, logo, 16 transactions, slippage and the on-chain 10% fee payment all match.');
+
+  /* 3b. Issuer Domain field is set on-chain before the master key is disabled */
+  const issuerAccount = await fetch('https://s.altnet.rippletest.net:51234', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method: 'account_info', params: [{ account: token.issuer, ledger_index: 'validated' }] }),
+  }).then((r) => r.json() as Promise<{ result?: { account_data?: { Domain?: string; Flags?: number } } }>);
+  const expectedDomainHex = Buffer.from(LAUNCH_DOMAIN, 'utf8').toString('hex').toUpperCase();
+  if (issuerAccount.result?.account_data?.Domain?.toUpperCase() !== expectedDomainHex) {
+    throw new Error(
+      `Issuer Domain field is wrong: ${JSON.stringify(issuerAccount.result?.account_data?.Domain ?? null)}`,
+    );
+  }
+  const domainTx = await rpcTx(txs.issuerDomain);
+  const lockMasterTx = await rpcTx(txs.lockIssuerMaster);
+  if (Number(domainTx.ledger_index) >= Number(lockMasterTx.ledger_index)) {
+    throw new Error('Issuer domain was not set before the issuer master key was disabled.');
+  }
+  console.log(`PASS issuer Domain field is ${LAUNCH_DOMAIN} on-chain, set before the master key was disabled.`);
 
   /* 4a. Listing post in @emberlaunchpad */
   const listingMessage = await waitForMessage(

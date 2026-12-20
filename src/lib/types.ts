@@ -19,6 +19,7 @@ export type TxStepId =
   | 'fundPool'
   | 'feePayment'
   | 'issuerRipple'
+  | 'issuerDomain'
   | 'poolTrust'
   | 'devTrust'
   | 'issuePool'

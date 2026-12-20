@@ -4,6 +4,7 @@ import { isValidClassicAddress } from 'xrpl';
 import QRCode from 'qrcode';
 import {
   ApiError,
+  LAUNCH_DOMAIN,
   LAUNCH_FEE_PERCENT,
   NETWORK_MAP,
   TX_KEYS,
@@ -69,7 +70,7 @@ app.get('/api/network/reserves', async (req, res) => {
 app.get('/api/fees', (req, res) => {
   const network = String(req.query.network ?? 'mainnet');
   if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
-  res.json(getFeeInfo(network));
+  res.json({ ...getFeeInfo(network), launchDomain: LAUNCH_DOMAIN || null });
 });
 
 app.get('/api/stats', (req, res) => {

@@ -30,6 +30,8 @@ export interface LaunchInput {
   devPercent: number;
   tradingFee?: number;
   feeAddress: string;
+  /** Launchpad domain written to the issuer Domain field. Optional. */
+  domain?: string;
 }
 
 export interface LaunchStepDef {
@@ -79,12 +81,14 @@ export function buildLaunchSteps({
   liquidityXrp,
   devPercent,
   tradingFee = DEFAULT_TRADING_FEE,
+  domain = '',
 }: {
   ticker: string;
   supply: string;
   liquidityXrp: string;
   devPercent: number;
   tradingFee?: number;
+  domain?: string;
 }): LaunchStepDef[] {
   const { dev, pool } = splitSupply(supply, devPercent);
   const hasDev = dev > 0n;
@@ -113,6 +117,15 @@ export function buildLaunchSteps({
       label: 'Enable DefaultRipple',
       detail: 'Let the token move freely between holders.',
     },
+    ...(domain
+      ? [
+          {
+            id: 'issuerDomain' as const,
+            label: 'Set issuer domain',
+            detail: `Link the issuer account to ${domain}.`,
+          },
+        ]
+      : []),
     {
       id: 'poolTrust',
       label: 'Open pool trust line',
@@ -263,6 +276,17 @@ export async function executeLaunch(
   if (!input.feeAddress || !isValidClassicAddress(input.feeAddress)) {
     throw new LaunchError('The fee wallet address is not ready. Reload the page and try again.', null, {});
   }
+  const launchDomain = String(input.domain ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+$/, '');
+  if (
+    launchDomain &&
+    !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(launchDomain)
+  ) {
+    throw new LaunchError('The launchpad domain is not valid.', null, {});
+  }
   const feeDrops = launchFeeDrops(liquidityDrops);
   const tier = tierFor(dropsToXrp(liquidityDrops));
   if (!tier) throw new LaunchError('Liquidity must be at least 10 XRP.', null, {});
@@ -393,6 +417,22 @@ export async function executeLaunch(
         SetFlag: 8, // asfDefaultRipple
       }),
     );
+
+    // Link the issuer account to the launchpad domain. This must happen
+    // before the issuer master key is disabled.
+    if (launchDomain) {
+      const domainHex = Array.from(new TextEncoder().encode(launchDomain), (b) =>
+        b.toString(16).padStart(2, '0'),
+      )
+        .join('')
+        .toUpperCase();
+      await run('issuerDomain', () =>
+        submitLocalTx(client, issuerWallet, {
+          TransactionType: 'AccountSet',
+          Domain: domainHex,
+        }),
+      );
+    }
 
     await run('poolTrust', () =>
       submitLocalTx(client, poolWallet, {

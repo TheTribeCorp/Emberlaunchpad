@@ -76,6 +76,7 @@ It runs long polling, so the bot needs no port or web address.
    - `EMBER_SECRET_KEY` = 64 random hex characters from `openssl rand -hex 32`
    - `EMBER_BOT_NETWORK` = `testnet` or `mainnet`
    - `EMBER_DB_PATH` = `/data/ember.sqlite`
+   - `EMBER_LAUNCH_DOMAIN` = your launchpad domain, for example `emberlaunchpad.com` (no `https://`, no path). Each new issuer account gets this domain in its on-ledger `Domain` field before its master key is disabled.
 6. Choose the **Free** plan and deploy.
 7. Open the live console. You should see: `Ember bot @Emberlaunchbot is running (long polling).`
 

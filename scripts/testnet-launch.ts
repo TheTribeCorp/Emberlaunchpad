@@ -35,7 +35,9 @@ async function main() {
     await client.disconnect();
   }
 
-  const feeInfo = await apiGet<{ feeAddress: string; percent: number }>('/api/fees?network=testnet');
+  const feeInfo = await apiGet<{ feeAddress: string; percent: number; launchDomain?: string | null }>(
+    '/api/fees?network=testnet',
+  );
   console.log(`Launch fee: ${feeInfo.percent}% of pool liquidity, paid to ${feeInfo.feeAddress}`);
 
   const suffix = Date.now().toString(36).toUpperCase().slice(-3);
@@ -53,6 +55,7 @@ async function main() {
       liquidityXrp: '10',
       devPercent: 10,
       feeAddress: feeInfo.feeAddress,
+      domain: feeInfo.launchDomain ?? undefined,
     },
     (event) => {
       if (event.status === 'done') console.log(`  done  ${event.id.padEnd(18)} ${event.hash ?? ''}`);
@@ -62,6 +65,22 @@ async function main() {
 
   if (!result.txs.feePayment) throw new Error('The launch fee payment is missing from the launch result.');
   if (result.feeDrops !== '1000000') throw new Error(`Unexpected fee amount: ${result.feeDrops} drops.`);
+  if (feeInfo.launchDomain) {
+    if (!result.txs.issuerDomain) throw new Error('The issuer domain transaction is missing from the launch result.');
+    const accountInfo = await fetch('https://s.altnet.rippletest.net:51234', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'account_info', params: [{ account: result.issuer, ledger_index: 'validated' }] }),
+    }).then((r) => r.json() as Promise<{ result?: { account_data?: { Domain?: string } } }>);
+    const expectedDomain = Array.from(new TextEncoder().encode(feeInfo.launchDomain))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase();
+    if (accountInfo.result?.account_data?.Domain?.toUpperCase() !== expectedDomain) {
+      throw new Error('The issuer Domain field does not match the launchpad domain.');
+    }
+    console.log(`  Issuer domain:     ${feeInfo.launchDomain} (on-chain)`);
+  }
 
   console.log(`Issuer: ${result.issuer}`);
   console.log(`LP account: ${result.pool}`);

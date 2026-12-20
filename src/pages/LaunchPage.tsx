@@ -156,7 +156,12 @@ export function LaunchPage() {
   const [launchResult, setLaunchResult] = useState<LaunchResult | null>(null);
   const [launchedToken, setLaunchedToken] = useState<Token | null>(null);
   const [launching, setLaunching] = useState(false);
-  const [feeInfo, setFeeInfo] = useState<{ percent: number; feeAddress: string; custody: boolean } | null>(null);
+  const [feeInfo, setFeeInfo] = useState<{
+    percent: number;
+    feeAddress: string;
+    custody: boolean;
+    launchDomain?: string | null;
+  } | null>(null);
   const [feeError, setFeeError] = useState<string | null>(null);
   const snapshotRef = useRef<LaunchSnapshot | null>(null);
 
@@ -166,9 +171,12 @@ export function LaunchPage() {
     setFeeError(null);
     void (async () => {
       try {
-        const info = await apiGet<{ percent: number; feeAddress: string; custody: boolean }>(
-          `/api/fees?network=${network}`,
-        );
+        const info = await apiGet<{
+          percent: number;
+          feeAddress: string;
+          custody: boolean;
+          launchDomain?: string | null;
+        }>(`/api/fees?network=${network}`);
         if (!cancelled) setFeeInfo(info);
       } catch (err) {
         if (!cancelled) {
@@ -426,6 +434,7 @@ export function LaunchPage() {
           devPercent: snapshot.devPercent,
           tradingFee: DEFAULT_TRADING_FEE,
           feeAddress: snapshot.feeAddress,
+          domain: feeInfo?.launchDomain ?? undefined,
         },
         (event) => {
           setFlowSteps((prev) =>
@@ -493,6 +502,7 @@ export function LaunchPage() {
       liquidityXrp: cleanLiquidity,
       devPercent: effectiveDev,
       tradingFee: DEFAULT_TRADING_FEE,
+      domain: feeInfo?.launchDomain ?? undefined,
     }).map((step) => ({ ...step, status: 'pending' as const }));
 
     const summary: LaunchSummary = {

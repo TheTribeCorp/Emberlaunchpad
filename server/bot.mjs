@@ -15,6 +15,7 @@ import { generateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import {
   DEV_TRADE_FEE_PERCENT,
+  LAUNCH_DOMAIN,
   LAUNCH_FEE_PERCENT,
   MAX_TRADING_FEE_PERCENT,
   NETWORKS,
@@ -1020,6 +1021,7 @@ const STEP_LABELS = {
   fundPool: 'Create liquidity account',
   feePayment: `Pay ${LAUNCH_FEE_PERCENT}% launch fee`,
   issuerRipple: 'Enable DefaultRipple',
+  issuerDomain: 'Set issuer domain',
   poolTrust: 'Open pool trust line',
   devTrust: 'Open your dev trust line',
   issuePool: 'Issue pool supply',
@@ -1043,6 +1045,7 @@ function stepLabel(id, escrow = false) {
 function launchStepIds(network, devPercent, escrow = false) {
   const ids = ['fundIssuer', 'fundPool', 'feePayment', 'issuerRipple'];
   if (escrow) ids.push('issuerLock');
+  if (LAUNCH_DOMAIN) ids.push('issuerDomain');
   ids.push('poolTrust');
   if (devPercent > 0) ids.push('devTrust');
   ids.push('issuePool');

@@ -43,6 +43,7 @@ const TX_ROWS: Array<{ id: TxStepId; label: string }> = [
   { id: 'fundPool', label: 'Fund liquidity account' },
   { id: 'feePayment', label: 'Pay launch fee' },
   { id: 'issuerRipple', label: 'Enable DefaultRipple' },
+  { id: 'issuerDomain', label: 'Set issuer domain' },
   { id: 'poolTrust', label: 'Pool trust line' },
   { id: 'devTrust', label: 'Dev trust line' },
   { id: 'issuePool', label: 'Issue pool supply' },

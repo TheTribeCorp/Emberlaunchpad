@@ -29,6 +29,31 @@ export const DB_PATH =
   process.env.EMBER_DB_PATH ??
   (fs.existsSync('/data') ? '/data/ember.sqlite' : path.join(here, 'data', 'ember.sqlite'));
 
+/**
+ * Launchpad domain written to the issuer account's on-ledger Domain field.
+ * Set EMBER_LAUNCH_DOMAIN=yourdomain.com. Leave it empty to skip the step.
+ */
+export function normalizeLaunchDomain(raw) {
+  let value = String(raw ?? '').trim().toLowerCase();
+  if (!value) return '';
+  value = value.replace(/^https?:\/\//, '').replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(value)) {
+    throw new Error(
+      'EMBER_LAUNCH_DOMAIN must be a domain name, for example emberlaunchpad.com.',
+    );
+  }
+  if (Buffer.byteLength(value, 'utf8') > 255) {
+    throw new Error('EMBER_LAUNCH_DOMAIN is too long. Use 255 bytes or less.');
+  }
+  return value;
+}
+
+export const LAUNCH_DOMAIN = normalizeLaunchDomain(process.env.EMBER_LAUNCH_DOMAIN);
+
+export function domainToHex(domain) {
+  return Buffer.from(domain, 'utf8').toString('hex').toUpperCase();
+}
+
 export const AUTH_STATEMENTS = {
   launch: 'Authorize Ember to register this token launch in its public registry.',
   edit: "Authorize Ember to update this token's public metadata.",
@@ -39,6 +64,7 @@ export const TX_KEYS = [
   'fundPool',
   'feePayment',
   'issuerRipple',
+  'issuerDomain',
   'poolTrust',
   'devTrust',
   'issuePool',

@@ -3353,6 +3353,7 @@ async function handleCallback(cb) {
   }
   if (data === 'flow:cancel') {
     await answerCallback(cb.id, 'Launch cancelled.');
+    forgetLaunchResume(userId, network);
     resetSession(userId, network);
     await sendMainMenu(chatId, userId, network, 'Launch cancelled.');
     return;

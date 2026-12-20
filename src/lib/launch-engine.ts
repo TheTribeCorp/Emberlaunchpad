@@ -207,7 +207,11 @@ async function submitLocalTx(
         ...tx,
         Account: wallet.address,
       } as unknown as SubmittableTransaction)) as unknown as Record<string, unknown>;
-      if (feeOverride) prepared.Fee = feeOverride;
+      if (feeOverride) {
+        prepared.Fee = feeOverride;
+      } else if (prepared.Fee != null) {
+        prepared.Fee = String(Math.ceil(Number(prepared.Fee) * 2));
+      }
       if (prepared.LastLedgerSequence != null) {
         prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
       }

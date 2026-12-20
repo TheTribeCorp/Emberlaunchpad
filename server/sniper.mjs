@@ -176,6 +176,9 @@ async function submit(client, wallet, tx) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 1500 * attempt));
     try {
       const prepared = await client.autofill({ ...tx, Account: wallet.address });
+      if (prepared.Fee != null) {
+        prepared.Fee = String(Math.ceil(Number(prepared.Fee) * 2));
+      }
       if (prepared.LastLedgerSequence != null) {
         prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
       }

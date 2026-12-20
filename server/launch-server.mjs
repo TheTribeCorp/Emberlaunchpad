@@ -99,7 +99,12 @@ async function submitLocalTx(client, wallet, tx, feeOverride) {
     if (attempt > 0) await sleep(1500 * attempt);
     try {
       const prepared = await client.autofill({ ...tx, Account: wallet.address });
-      if (feeOverride) prepared.Fee = feeOverride;
+      if (feeOverride) {
+        prepared.Fee = feeOverride;
+      } else if (prepared.Fee != null) {
+        // Prefer a slightly higher fee to improve inclusion on a busy mainnet.
+        prepared.Fee = String(Math.ceil(Number(prepared.Fee) * 2));
+      }
       // Give the transaction more time to be included than autofill's default.
       if (prepared.LastLedgerSequence != null) {
         prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
@@ -268,6 +273,9 @@ export async function executeServerLaunch(input, onStep) {
         if (attempt > 0) await sleep(1500 * attempt);
         try {
           const prepared = await client.autofill({ ...tx, Account: input.wallet.address });
+          if (prepared.Fee != null) {
+            prepared.Fee = String(Math.ceil(Number(prepared.Fee) * 2));
+          }
           if (prepared.LastLedgerSequence != null) {
             prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
           }

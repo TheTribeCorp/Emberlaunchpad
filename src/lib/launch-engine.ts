@@ -198,23 +198,40 @@ async function submitLocalTx(
   tx: Record<string, unknown>,
   feeOverride?: string,
 ): Promise<string> {
-  const prepared = (await client.autofill({
-    ...tx,
-    Account: wallet.address,
-  } as unknown as SubmittableTransaction)) as unknown as Record<string, unknown>;
-  if (feeOverride) prepared.Fee = feeOverride;
-
-  const signed = wallet.sign(prepared as unknown as SubmittableTransaction);
-  const response = (await client.submitAndWait(signed.tx_blob, { failHard: true })) as unknown as {
-    result?: { hash?: string; meta?: { TransactionResult?: string }; engine_result?: string; engine_result_message?: string };
-  };
-  const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;
-  if (code !== 'tesSUCCESS') {
-    throw new Error(
-      `Transaction failed on-ledger with ${code ?? 'an unknown error'}${response.result?.engine_result_message ? `: ${response.result.engine_result_message}` : ''}.`,
-    );
+  const maxAttempts = 4;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    try {
+      const prepared = (await client.autofill({
+        ...tx,
+        Account: wallet.address,
+      } as unknown as SubmittableTransaction)) as unknown as Record<string, unknown>;
+      if (feeOverride) prepared.Fee = feeOverride;
+      if (prepared.LastLedgerSequence != null) {
+        prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
+      }
+      const signed = wallet.sign(prepared as unknown as SubmittableTransaction);
+      const response = (await client.submitAndWait(signed.tx_blob, { failHard: true })) as unknown as {
+        result?: { hash?: string; meta?: { TransactionResult?: string }; engine_result?: string; engine_result_message?: string };
+      };
+      const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;
+      if (code !== 'tesSUCCESS') {
+        throw new Error(
+          `Transaction failed on-ledger with ${code ?? 'an unknown error'}${response.result?.engine_result_message ? `: ${response.result.engine_result_message}` : ''}.`,
+        );
+      }
+      return response.result?.hash ?? signed.hash;
+    } catch (error) {
+      lastError = error;
+      const message = String((error as { message?: unknown })?.message ?? error);
+      const retryable = /telCAN_NOT_QUEUE|greater than the transaction's LastLedgerSequence|txnNotFound|not validated in time|timeout/i.test(
+        message,
+      );
+      if (!retryable || attempt === maxAttempts - 1) throw error;
+    }
   }
-  return response.result?.hash ?? signed.hash;
+  throw lastError;
 }
 
 /**

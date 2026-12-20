@@ -170,17 +170,35 @@ async function readReserves(client) {
 }
 
 async function submit(client, wallet, tx) {
-  const prepared = await client.autofill({ ...tx, Account: wallet.address });
-  const signed = wallet.sign(prepared);
-  const response = await client.submitAndWait(signed.tx_blob, { failHard: true });
-  const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;
-  if (code !== 'tesSUCCESS') {
-    const detail = response.result?.engine_result_message ?? '';
-    throw new Error(
-      `Sniper transaction failed with ${code ?? 'an unknown error'}${detail ? `: ${detail}` : ''}.`,
-    );
+  const maxAttempts = 3;
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    try {
+      const prepared = await client.autofill({ ...tx, Account: wallet.address });
+      if (prepared.LastLedgerSequence != null) {
+        prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
+      }
+      const signed = wallet.sign(prepared);
+      const response = await client.submitAndWait(signed.tx_blob, { failHard: true });
+      const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;
+      if (code !== 'tesSUCCESS') {
+        const detail = response.result?.engine_result_message ?? '';
+        throw new Error(
+          `Sniper transaction failed with ${code ?? 'an unknown error'}${detail ? `: ${detail}` : ''}.`,
+        );
+      }
+      return response.result?.hash ?? signed.hash;
+    } catch (error) {
+      lastError = error;
+      const message = String(error?.message ?? error);
+      const retryable = /telCAN_NOT_QUEUE|greater than the transaction's LastLedgerSequence|txnNotFound|not validated in time|timeout/i.test(
+        message,
+      );
+      if (!retryable || attempt === maxAttempts - 1) throw error;
+    }
   }
-  return response.result?.hash ?? signed.hash;
+  throw lastError;
 }
 
 async function fundedSniperWallet(client, telegramUserId, network) {

@@ -2,6 +2,7 @@
  * Ember Launchpad xrp-ledger.toml Worker.
  *
  * Serves:
+ *   GET  https://<domain>/                             -> redirect to the Telegram bot
  *   GET  https://<domain>/.well-known/xrp-ledger.toml  -> TOML for all launched tokens
  *   GET  https://<domain>/brand/ember.png              -> Ember Launchpad logo
  *   GET  https://<domain>/logo/<network>/<issuer>      -> token logo
@@ -291,11 +292,14 @@ export default {
       return json({ tokens: tokens.map((t) => ({ network: t.network, issuer: t.issuer, currency: t.currency, name: t.name, ticker: t.ticker })) });
     }
 
-    if (url.pathname === '/' && request.method === 'GET') {
-      return json({
-        service: 'ember-launchpad-toml',
-        toml: `${url.origin}/.well-known/xrp-ledger.toml`,
-        bot: BOT_URL,
+    if ((url.pathname === '/' || url.pathname === '/index.html') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          ...CORS,
+          Location: BOT_URL,
+          'Cache-Control': 'no-store',
+        },
       });
     }
 

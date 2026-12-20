@@ -62,7 +62,7 @@ import {
   updateTokenMeta,
 } from './db.mjs';
 import { getFeeInfo } from './fees.mjs';
-import { syncAllTokensToRegistry, syncTokenToRegistrySafe } from './toml-registry.mjs';
+import { TOML_REGISTRY_ENABLED, syncAllTokensToRegistry, syncMissingTokensToRegistry, syncTokenToRegistrySafe } from './toml-registry.mjs';
 import { isSniperEnabled, setSniperBuyXrp, sniperStatus, sniperWalletBackup } from './sniper.mjs';
 import {
   MAX_BUY_XRP,
@@ -3581,9 +3581,28 @@ async function main() {
 
   console.log(`Ember bot @${botInfo.username ?? 'unknown'} is running (long polling).`);
   console.log(`Default network: ${NETWORK_MAP[DEFAULT_NETWORK].label}.`);
+  if (TOML_REGISTRY_ENABLED) {
+    console.log(`[registry] TOML sync is on for https://${LAUNCH_DOMAIN}/.well-known/xrp-ledger.toml`);
+  } else {
+    console.log('[registry] TOML sync is off. Set EMBER_LAUNCH_DOMAIN and EMBER_TOML_SYNC_KEY, then restart.');
+  }
   void syncAllTokensToRegistry().catch((error) => {
     console.warn('[registry] startup sync failed:', error?.message ?? error);
   });
+
+  // Repair sync: send tokens that the TOML Worker does not list yet.
+  let registrySyncBusy = false;
+  setInterval(() => {
+    if (registrySyncBusy) return;
+    registrySyncBusy = true;
+    void syncMissingTokensToRegistry()
+      .catch((error) => {
+        console.warn('[registry] repair sync failed:', error?.message ?? error);
+      })
+      .finally(() => {
+        registrySyncBusy = false;
+      });
+  }, 120_000);
 
   setInterval(() => {
     void checkPendingFunding();

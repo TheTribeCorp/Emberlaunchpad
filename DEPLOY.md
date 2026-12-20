@@ -89,7 +89,7 @@ The launchpad domain serves `https://<domain>/.well-known/xrp-ledger.toml` and t
    `CLOUDFLARE_API_TOKEN=... EMBER_TOML_SYNC_KEY=... node scripts/deploy-toml-worker.mjs`
 4. Set `EMBER_LAUNCH_DOMAIN=toml.emberlaunchpad.workers.dev` in the host environment and redeploy the bot.
 
-When the bot starts, it sends all stored tokens to the Worker. Each new launch and each metadata edit also sends the token. The TOML file lists every issuer under `[[ISSUERS]]` with the name "Ember Launchpad" and the Ember logo, and each token under `[[TOKENS]]` with its own name, ticker, description, links and logo.
+When the bot starts, it sends all stored tokens to the Worker. Each new launch and each metadata edit also sends the token. Every 2 minutes the bot checks the Worker list and sends any token that is missing, so a failed startup sync repairs itself without a restart. The start log shows `[registry] TOML sync is on for ...` when the sync is active, and `[registry] TOML sync is off ...` when `EMBER_LAUNCH_DOMAIN` or `EMBER_TOML_SYNC_KEY` is missing. The TOML file lists every issuer under `[[ISSUERS]]` with the name "Ember Launchpad" and the Ember logo, and each token under `[[TOKENS]]` with its own name, ticker, description, links and logo.
 6. Choose the **Free** plan and deploy.
 7. Open the live console. You should see: `Ember bot @Emberlaunchbot is running (long polling).`
 

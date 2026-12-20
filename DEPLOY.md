@@ -76,7 +76,20 @@ It runs long polling, so the bot needs no port or web address.
    - `EMBER_SECRET_KEY` = 64 random hex characters from `openssl rand -hex 32`
    - `EMBER_BOT_NETWORK` = `testnet` or `mainnet`
    - `EMBER_DB_PATH` = `/data/ember.sqlite`
-   - `EMBER_LAUNCH_DOMAIN` = your launchpad domain, for example `emberlaunchpad.com` (no `https://`, no path). Each new issuer account gets this domain in its on-ledger `Domain` field before its master key is disabled.
+   - `EMBER_LAUNCH_DOMAIN` = your launchpad domain, for example `toml.emberlaunchpad.workers.dev` (no `https://`, no path). Each new issuer account gets this domain in its on-ledger `Domain` field before its master key is disabled.
+   - `EMBER_TOML_SYNC_KEY` = the same random key used by the TOML Worker. Use 32 or more random characters.
+
+### Verified domain and TOML Worker (Cloudflare, free)
+
+The launchpad domain serves `https://<domain>/.well-known/xrp-ledger.toml` and the Ember logo from a Cloudflare Worker. The Worker needs no card and no custom domain. It gives the address `toml.emberlaunchpad.workers.dev`.
+
+1. Make a Cloudflare account and an API token with the **Edit Cloudflare Workers** template. Save it as `CLOUDFLARE_API_TOKEN` in Freebuff project secrets.
+2. Make a random sync key with 32 or more characters. Save it as `EMBER_TOML_SYNC_KEY` in Freebuff project secrets and in the host environment.
+3. Deploy the Worker from this repo:
+   `CLOUDFLARE_API_TOKEN=... EMBER_TOML_SYNC_KEY=... node scripts/deploy-toml-worker.mjs`
+4. Set `EMBER_LAUNCH_DOMAIN=toml.emberlaunchpad.workers.dev` in the host environment and redeploy the bot.
+
+When the bot starts, it sends all stored tokens to the Worker. Each new launch and each metadata edit also sends the token. The TOML file lists every issuer under `[[ISSUERS]]` with the name "Ember Launchpad" and the Ember logo, and each token under `[[TOKENS]]` with its own name, ticker, description, links and logo.
 6. Choose the **Free** plan and deploy.
 7. Open the live console. You should see: `Ember bot @Emberlaunchbot is running (long polling).`
 

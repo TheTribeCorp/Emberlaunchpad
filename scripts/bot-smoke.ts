@@ -266,6 +266,7 @@ async function main() {
       EMBER_DB_PATH: DB_PATH,
       EMBER_SECRET_KEY: '11'.repeat(32),
       EMBER_LAUNCH_DOMAIN: LAUNCH_DOMAIN,
+      EMBER_TOML_SYNC: 'off',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

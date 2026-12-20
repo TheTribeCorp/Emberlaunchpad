@@ -42,6 +42,7 @@ import {
 } from './chain.mjs';
 import { getFeeInfo } from './fees.mjs';
 import { postTokenListing } from './channel.mjs';
+import { syncTokenToRegistrySafe } from './toml-registry.mjs';
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 8787);
@@ -344,6 +345,7 @@ app.post('/api/tokens', requireSession('launch'), async (req, res) => {
   };
 
   const saved = insertToken(token);
+  syncTokenToRegistrySafe(saved, 'web launch');
   void postTokenListing(saved).catch((error) => {
     console.error('[listing] channel post failed:', error?.message ?? error);
   });
@@ -386,6 +388,7 @@ app.put('/api/tokens/:network/:issuer', requireSession('edit'), (req, res) => {
   };
 
   const saved = updateTokenMeta(network, issuer, merged, new Date().toISOString());
+  syncTokenToRegistrySafe(saved, 'web metadata edit');
   res.json({ token: saved });
 });
 

@@ -62,6 +62,7 @@ import {
   updateTokenMeta,
 } from './db.mjs';
 import { getFeeInfo } from './fees.mjs';
+import { syncAllTokensToRegistry, syncTokenToRegistrySafe } from './toml-registry.mjs';
 import { isSniperEnabled, setSniperBuyXrp, sniperStatus, sniperWalletBackup } from './sniper.mjs';
 import {
   MAX_BUY_XRP,
@@ -1771,6 +1772,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
       updatedAt: now,
     };
     insertToken(token);
+    syncTokenToRegistrySafe(token, `$${token.ticker}`);
     if (result.escrow) {
       insertDevEscrow({
         id: crypto.randomUUID(),
@@ -2006,6 +2008,7 @@ async function promptEditField(chatId, userId, tokenId, field) {
 }
 
 async function finishEdit(chatId, userId, token, field) {
+  syncTokenToRegistrySafe(token, `$${token.ticker} metadata`);
   resetSession(userId, token.network);
   const keyboard = [[btn('Edit more', `edit:menu:${token.id}`), btn('My tokens', 'menu:tokens')]];
   keyboard.push([btn('Main menu', 'menu:home')]);
@@ -3578,6 +3581,9 @@ async function main() {
 
   console.log(`Ember bot @${botInfo.username ?? 'unknown'} is running (long polling).`);
   console.log(`Default network: ${NETWORK_MAP[DEFAULT_NETWORK].label}.`);
+  void syncAllTokensToRegistry().catch((error) => {
+    console.warn('[registry] startup sync failed:', error?.message ?? error);
+  });
 
   setInterval(() => {
     void checkPendingFunding();

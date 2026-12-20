@@ -385,8 +385,7 @@ function forgetKey(userId, network) {
 
 const launchResumeStates = new Map();
 function rememberLaunchResume(userId, network, state) {
-  const expiresAt = Date.now() + KEY_MEMORY_TTL_MS;
-  launchResumeStates.set(`${userId}:${network}`, { ...state, expiresAt });
+  launchResumeStates.set(`${userId}:${network}`, { ...state });
   try {
     const session = loadSession(userId);
     if (!session.launch) session.launch = {};
@@ -398,7 +397,6 @@ function rememberLaunchResume(userId, network, state) {
       sniper: state.sniper,
       issuerSeed: encryptSecret(state.issuerSeed),
       poolSeed: encryptSecret(state.poolSeed),
-      expiresAt,
     };
     saveSession(userId, session);
   } catch {
@@ -408,15 +406,11 @@ function rememberLaunchResume(userId, network, state) {
 function recallLaunchResume(userId, network) {
   const slot = `${userId}:${network}`;
   const mem = launchResumeStates.get(slot);
-  if (mem && mem.expiresAt >= Date.now()) return mem;
+  if (mem) return mem;
   try {
     const session = loadSession(userId);
     const r = session?.launch?.resume;
     if (!r) return null;
-    if (r.expiresAt < Date.now()) {
-      forgetLaunchResume(userId, network);
-      return null;
-    }
     const state = {
       completedSteps: r.completedSteps,
       txs: r.txs,
@@ -425,7 +419,6 @@ function recallLaunchResume(userId, network) {
       sniper: r.sniper,
       issuerSeed: decryptSecret(r.issuerSeed),
       poolSeed: decryptSecret(r.poolSeed),
-      expiresAt: r.expiresAt,
     };
     launchResumeStates.set(slot, state);
     return state;

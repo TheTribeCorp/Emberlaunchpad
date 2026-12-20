@@ -21,7 +21,8 @@ const DB_PATH = path.join(ROOT, 'server', 'data', 'bot-test.sqlite');
 const USER_ID = 99001122;
 const TRADER_ID = 99001133;
 const BOT_TOKEN = '123456:TEST_TOKEN';
-const LAUNCH_DOMAIN = 'emberlaunchpad.test';
+const LAUNCH_DOMAIN = (process.env.SMOKE_LAUNCH_DOMAIN ?? '').trim() || 'emberlaunchpad.test';
+const TOML_SYNC_KEY = (process.env.SMOKE_TOML_SYNC_KEY ?? '').trim();
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3ZUwAAAABJRU5ErkJggg==',
   'base64',
@@ -266,7 +267,8 @@ async function main() {
       EMBER_DB_PATH: DB_PATH,
       EMBER_SECRET_KEY: '11'.repeat(32),
       EMBER_LAUNCH_DOMAIN: LAUNCH_DOMAIN,
-      EMBER_TOML_SYNC: 'off',
+      EMBER_TOML_SYNC: TOML_SYNC_KEY ? 'on' : 'off',
+      EMBER_TOML_SYNC_KEY: TOML_SYNC_KEY,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -678,6 +680,44 @@ async function main() {
     throw new Error('Bot edit did not save the new name correctly.');
   }
   console.log('PASS metadata edited from Telegram.');
+
+  /* 5b. Live TOML Worker lists the token when sync is on */
+  if (TOML_SYNC_KEY) {
+    const domain = LAUNCH_DOMAIN;
+    const tomlUrl = `https://${domain}/.well-known/xrp-ledger.toml`;
+    let toml = '';
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await fetch(tomlUrl, { headers: { 'Cache-Control': 'no-cache' } });
+      if (response.ok) {
+        toml = await response.text();
+        if (toml.includes('name = "Ember Bot Spark Renamed"')) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    for (const expected of [
+      '[[ISSUERS]]',
+      `address = "${token.issuer}"`,
+      'name = "Ember Launchpad"',
+      `icon = "https://${domain}/brand/ember.png"`,
+      '[[ACCOUNTS]]',
+      '[[TOKENS]]',
+      'name = "Ember Bot Spark Renamed"',
+      `currency = "${token.currency_code}"`,
+      `icon = "https://${domain}/logo/testnet/${token.issuer}"`,
+      'url = "https://t.me/Emberlaunchbot"',
+    ]) {
+      if (!toml.includes(expected)) {
+        throw new Error(`TOML is missing ${expected}.\n${toml.slice(0, 1200)}`);
+      }
+    }
+    const tokenLogo = await fetch(`https://${domain}/logo/testnet/${token.issuer}`);
+    if (!tokenLogo.ok || !(tokenLogo.headers.get('content-type') ?? '').startsWith('image/')) {
+      throw new Error(`Token logo from the Worker is not an image: HTTP ${tokenLogo.status}`);
+    }
+    console.log(`PASS ${tomlUrl} lists the issuer as Ember Launchpad with its logo and the token with its own name, currency and logo.`);
+  } else {
+    console.log('SKIP live TOML check (set SMOKE_TOML_SYNC_KEY to test the Worker).');
+  }
 
   /* 6. /fees, /mytokens */
   from = mark();

@@ -74,7 +74,7 @@ import {
 } from './trade.mjs';
 import { finishTokenEscrow } from './escrow.mjs';
 import { listingChatId, postTokenListing } from './channel.mjs';
-import { decryptSecret } from './vault.mjs';
+import { decryptSecret, encryptSecret } from './vault.mjs';
 import { getAccountBalanceDrops, rpc, verifyFeePaymentOnChain, verifyLaunchOnChain } from './chain.mjs';
 import {
   DEFAULT_TRADING_FEE,
@@ -385,20 +385,65 @@ function forgetKey(userId, network) {
 
 const launchResumeStates = new Map();
 function rememberLaunchResume(userId, network, state) {
-  launchResumeStates.set(`${userId}:${network}`, { ...state, expiresAt: Date.now() + KEY_MEMORY_TTL_MS });
+  const expiresAt = Date.now() + KEY_MEMORY_TTL_MS;
+  launchResumeStates.set(`${userId}:${network}`, { ...state, expiresAt });
+  try {
+    const session = loadSession(userId);
+    if (!session.launch) session.launch = {};
+    session.launch.resume = {
+      completedSteps: state.completedSteps,
+      txs: state.txs,
+      escrowMeta: state.escrowMeta,
+      ammCreateHash: state.ammCreateHash,
+      sniper: state.sniper,
+      issuerSeed: encryptSecret(state.issuerSeed),
+      poolSeed: encryptSecret(state.poolSeed),
+      expiresAt,
+    };
+    saveSession(userId, session);
+  } catch {
+    /* ignore */
+  }
 }
 function recallLaunchResume(userId, network) {
   const slot = `${userId}:${network}`;
-  const entry = launchResumeStates.get(slot);
-  if (!entry) return null;
-  if (entry.expiresAt < Date.now()) {
-    launchResumeStates.delete(slot);
+  const mem = launchResumeStates.get(slot);
+  if (mem && mem.expiresAt >= Date.now()) return mem;
+  try {
+    const session = loadSession(userId);
+    const r = session?.launch?.resume;
+    if (!r) return null;
+    if (r.expiresAt < Date.now()) {
+      forgetLaunchResume(userId, network);
+      return null;
+    }
+    const state = {
+      completedSteps: r.completedSteps,
+      txs: r.txs,
+      escrowMeta: r.escrowMeta,
+      ammCreateHash: r.ammCreateHash,
+      sniper: r.sniper,
+      issuerSeed: decryptSecret(r.issuerSeed),
+      poolSeed: decryptSecret(r.poolSeed),
+      expiresAt: r.expiresAt,
+    };
+    launchResumeStates.set(slot, state);
+    return state;
+  } catch {
     return null;
   }
-  return entry;
 }
 function forgetLaunchResume(userId, network) {
   launchResumeStates.delete(`${userId}:${network}`);
+  try {
+    const session = loadSession(userId);
+    if (session?.launch?.resume) {
+      delete session.launch.resume;
+      saveSession(userId, session);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function ensureWallet(userId, network) {
@@ -737,6 +782,11 @@ async function handleUnlockText(chatId, userId, network, session, text, msg) {
   resetSession(userId, network);
   await sendMessage(chatId, 'Wallet unlocked. The key is in memory only. Send /lock to remove it.');
   if (pending.then === 'launch' && pending.launch) {
+    if (pending.resume?.issuerSeed) {
+      saveSession(userId, { state: 'launch', network, launch: pending.launch });
+      await handleConfirmLaunch(chatId, userId, null, null, pending.resume);
+      return;
+    }
     saveSession(userId, { state: 'launch', network, launch: pending.launch });
     await sendConfirm(chatId, userId, network, pending.launch);
     return;
@@ -1600,9 +1650,11 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
   const wallet = walletFromRow(walletRow);
   if (!wallet) {
     await answerCallback(callbackId, 'Unlock your wallet first.');
-    await promptUnlock(chatId, userId, network, { then: 'launch', launch });
+    await promptUnlock(chatId, userId, network, { then: 'launch', launch, resume: resumeState });
     return;
   }
+  const secret = secretForRow(walletRow);
+  if (secret) rememberKey(userId, network, secret);
   session.launching = true;
   saveSession(userId, session);
   if (callbackId) await answerCallback(callbackId, 'Launching…');
@@ -1658,6 +1710,8 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
           : null,
         onCheckpoint: (cp) => {
           liveCheckpoint = cp;
+          const s = secretForRow(walletRow);
+          if (s) rememberKey(userId, network, s);
         },
       },
       (event) => {
@@ -1820,11 +1874,16 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
         lines.push(`• ${esc(stepLabel(id, escrowEnabled))}: ${explorerTx(network, hash)}`);
       }
     }
-    const failButtons = [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]];
     if (checkpoint?.issuerSeed) {
-      failButtons.unshift([btn('Resume launch', 'launch:resume')]);
+      await sendMessage(chatId, lines.join('\n'), [
+        [btn('Resume launch', 'launch:resume'), btn('Start new launch', 'menu:launch')],
+        [btn('Main menu', 'menu:home')],
+      ]);
+    } else {
+      await sendMessage(chatId, lines.join('\n'), [
+        [btn('Start new launch', 'menu:launch'), btn('Main menu', 'menu:home')],
+      ]);
     }
-    await sendMessage(chatId, lines.join('\n'), failButtons);
   }
 }
 

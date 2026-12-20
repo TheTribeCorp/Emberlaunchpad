@@ -209,6 +209,8 @@ ensureColumn('tokens', 'source', "TEXT NOT NULL DEFAULT 'web'");
 ensureColumn('tokens', 'telegram_user_id', 'TEXT');
 ensureColumn('tokens', 'buy_slippage', 'REAL');
 ensureColumn('tokens', 'sell_slippage', 'REAL');
+ensureColumn('tokens', 'issuer_seed_enc', 'TEXT');
+ensureColumn('tokens', 'pool_seed_enc', 'TEXT');
 ensureColumn('assets', 'telegram_file_id', 'TEXT');
 ensureColumn('dev_escrows', 'notified_at', 'TEXT');
 
@@ -266,6 +268,8 @@ export function rowToToken(row) {
     telegramUserId: row.telegram_user_id ?? null,
     buySlippage: row.buy_slippage ?? null,
     sellSlippage: row.sell_slippage ?? null,
+    issuerSeedEnc: row.issuer_seed_enc ?? null,
+    poolSeedEnc: row.pool_seed_enc ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -295,8 +299,8 @@ export function insertToken(token) {
       supply, liquidity_xrp, dev_percent, pool_percent, trading_fee, currency_code,
       lp_token_currency, lp_token_issuer, txs_json, amm_create_hash,
       fee_percent, fee_xrp, fee_drops, fee_tx_hash, fee_address, source, telegram_user_id,
-      buy_slippage, sell_slippage, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      buy_slippage, sell_slippage, issuer_seed_enc, pool_seed_enc, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     token.id,
     token.network,
@@ -330,6 +334,8 @@ export function insertToken(token) {
     token.telegramUserId ?? null,
     token.buySlippage ?? null,
     token.sellSlippage ?? null,
+    token.issuerSeedEnc ?? null,
+    token.poolSeedEnc ?? null,
     token.createdAt,
     token.updatedAt,
   );

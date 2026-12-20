@@ -1756,6 +1756,8 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
       feeDrops: result.feeDrops,
       feeTxHash: result.txs.feePayment,
       feeAddress: result.feeAddress,
+      issuerSeedEnc: liveCheckpoint?.issuerSeed ? encryptSecret(liveCheckpoint.issuerSeed) : null,
+      poolSeedEnc: liveCheckpoint?.poolSeed ? encryptSecret(liveCheckpoint.poolSeed) : null,
       source: 'telegram',
       telegramUserId: String(userId),
       ...(() => {
@@ -1963,6 +1965,7 @@ async function showEditMenu(chatId, userId, tokenId) {
     [btn('Logo', `edit:field:${token.id}:logo`), btn('Banner', `edit:field:${token.id}:banner`)],
     [btn('Website', `edit:field:${token.id}:website`), btn('X / Twitter', `edit:field:${token.id}:twitter`)],
     [btn('Telegram', `edit:field:${token.id}:telegram`)],
+    [btn('Show launch wallet keys', `launchkeys:${token.id}`)],
   ];
   keyboard.push([btn('Done', 'edit:done')]);
   await sendMessage(chatId, text, keyboard);
@@ -3414,6 +3417,37 @@ async function handleCallback(cb) {
   }
   if (data === 'flow:confirm') {
     await handleConfirmLaunch(chatId, userId, cb.id, messageId);
+    return;
+  }
+  if (data.startsWith('launchkeys:')) {
+    await answerCallback(cb.id);
+    const token = getTokenById(data.slice('launchkeys:'.length));
+    if (!token || !ownsToken(userId, token)) {
+      await sendMessage(chatId, 'Only the wallet that launched this token can view its keys.', [[btn('Main menu', 'menu:home')]]);
+      return;
+    }
+    const lines = [`<b>Launch wallet keys for $${esc(token.ticker)}</b>`, ''];
+    const show = (label, enc) => {
+      if (!enc) {
+        lines.push(`${label}: keys were not stored for this launch.`);
+        return;
+      }
+      try {
+        const seed = decryptSecret(enc);
+        const w = Wallet.fromSeed(seed);
+        lines.push(`${label}:`);
+        lines.push(`Address: <code>${esc(w.address)}</code>`);
+        lines.push(`Seed: <code>${esc(seed)}</code>`);
+        lines.push(`Private key: <code>${esc(w.privateKey)}</code>`);
+        lines.push('');
+      } catch {
+        lines.push(`${label}: could not read the stored key.`);
+      }
+    };
+    show('Issuer wallet', token.issuerSeedEnc);
+    show('Pool wallet', token.poolSeedEnc);
+    lines.push('Anyone with these keys controls those wallets. Keep them safe. Delete this message after you save them.');
+    await sendMessage(chatId, lines.join('\n'), [[btn('Back', `edit:menu:${token.id}`), btn('Main menu', 'menu:home')]]);
     return;
   }
   if (data === 'launch:resume') {

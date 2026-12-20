@@ -383,6 +383,24 @@ function forgetKey(userId, network) {
   memoryKeys.delete(keySlot(String(userId), network));
 }
 
+const launchResumeStates = new Map();
+function rememberLaunchResume(userId, network, state) {
+  launchResumeStates.set(`${userId}:${network}`, { ...state, expiresAt: Date.now() + KEY_MEMORY_TTL_MS });
+}
+function recallLaunchResume(userId, network) {
+  const slot = `${userId}:${network}`;
+  const entry = launchResumeStates.get(slot);
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) {
+    launchResumeStates.delete(slot);
+    return null;
+  }
+  return entry;
+}
+function forgetLaunchResume(userId, network) {
+  launchResumeStates.delete(`${userId}:${network}`);
+}
+
 function ensureWallet(userId, network) {
   let row = getBotWallet(userId, network);
   if (!row) {
@@ -1008,6 +1026,7 @@ function isSkip(text) {
 }
 
 async function startLaunch(chatId, userId, network) {
+  forgetLaunchResume(userId, network);
   if (!getBotWallet(userId, network)) {
     await sendWallet(chatId, userId, network, { created: true });
     await sendMessage(chatId, 'Save your wallet keys first. Fund the wallet, then send /launch again.', [
@@ -1559,7 +1578,7 @@ async function verifyLaunchWithRetry({ network, issuer, pool, currencyCode, feeH
   throw lastError;
 }
 
-async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
+async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resumeState = null) {
   const session = loadSession(userId);
   if (session.state !== 'launch' || session.launch?.stage !== 'confirm') {
     await answerCallback(callbackId, 'This launch is no longer active. Start again with /launch.', true);
@@ -1586,11 +1605,15 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
   }
   session.launching = true;
   saveSession(userId, session);
-  await answerCallback(callbackId, 'Launching…');
+  if (callbackId) await answerCallback(callbackId, 'Launching…');
 
   const escrowEnabled = Boolean(launch.escrowFinishAfter);
   const stepIds = launchStepIds(network, launch.devPercent, escrowEnabled);
   const statuses = {};
+  if (resumeState?.completedSteps) {
+    for (const id of resumeState.completedSteps) statuses[id] = 'done';
+  }
+  let liveCheckpoint = resumeState;
   const progress = progressText(launch.ticker, network, stepIds, statuses, escrowEnabled);
   let progressMessageId = messageId;
   if (messageId) {
@@ -1622,6 +1645,20 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
         feeAddress: feeInfo.feeAddress,
         telegramUserId: String(userId),
         escrow: escrowEnabled ? { finishAfter: launch.escrowFinishAfter } : null,
+        resume: resumeState
+          ? {
+              issuerSeed: resumeState.issuerSeed,
+              poolSeed: resumeState.poolSeed,
+              completedSteps: resumeState.completedSteps,
+              txs: resumeState.txs,
+              escrowMeta: resumeState.escrowMeta,
+              ammCreateHash: resumeState.ammCreateHash,
+              sniper: resumeState.sniper,
+            }
+          : null,
+        onCheckpoint: (cp) => {
+          liveCheckpoint = cp;
+        },
       },
       (event) => {
         statuses[event.id] = event.status;
@@ -1702,6 +1739,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
         updatedAt: now,
       });
     }
+    forgetLaunchResume(userId, network);
     resetSession(userId, network);
 
     const sniper = result.sniper;
@@ -1750,6 +1788,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
     const message = error?.message ?? 'The launch did not finish.';
     const txs = error instanceof ServerLaunchError ? error.txs : {};
     const txHashes = Object.entries(txs);
+    const checkpoint = (error instanceof ServerLaunchError ? error.resumeCheckpoint : null) || liveCheckpoint;
     if (error instanceof ServerLaunchError && error.code === 'INSUFFICIENT_XRP' && txHashes.length === 0) {
       session.launching = false;
       saveSession(userId, session);
@@ -1757,7 +1796,13 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
       await sendConfirm(chatId, userId, network, launch);
       return;
     }
-    resetSession(userId, network);
+    if (checkpoint?.issuerSeed) {
+      rememberLaunchResume(userId, network, checkpoint);
+      session.launching = false;
+      saveSession(userId, session);
+    } else {
+      resetSession(userId, network);
+    }
     const failedStep = error instanceof ServerLaunchError && error.stepId ? stepLabel(error.stepId, escrowEnabled) : null;
     await editMessage(
       chatId,
@@ -1775,10 +1820,34 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId) {
         lines.push(`• ${esc(stepLabel(id, escrowEnabled))}: ${explorerTx(network, hash)}`);
       }
     }
-    await sendMessage(chatId, lines.join('\n'), [
-      [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
-    ]);
+    const failButtons = [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]];
+    if (checkpoint?.issuerSeed) {
+      failButtons.unshift([btn('Resume launch', 'launch:resume')]);
+    }
+    await sendMessage(chatId, lines.join('\n'), failButtons);
   }
+}
+
+async function handleResumeLaunch(chatId, userId, callbackId, messageId) {
+  const session = loadSession(userId);
+  const network = session.network;
+  if (!session.launch) {
+    await answerCallback(callbackId, 'No launch to resume.', true);
+    await sendMessage(chatId, 'No launch to resume. Start a new launch.', [
+      [btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  const state = recallLaunchResume(userId, network);
+  if (!state) {
+    await answerCallback(callbackId, 'Resume data expired.', true);
+    await sendMessage(chatId, 'Resume data is no longer available. Start a new launch.', [
+      [btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  await answerCallback(callbackId, 'Resuming…');
+  await handleConfirmLaunch(chatId, userId, null, messageId, state);
 }
 
 /* ---------- Edit flow ---------- */
@@ -3292,6 +3361,10 @@ async function handleCallback(cb) {
   }
   if (data === 'flow:confirm') {
     await handleConfirmLaunch(chatId, userId, cb.id, messageId);
+    return;
+  }
+  if (data === 'launch:resume') {
+    await handleResumeLaunch(chatId, userId, cb.id, messageId);
     return;
   }
   if (data.startsWith('edit:menu:')) {

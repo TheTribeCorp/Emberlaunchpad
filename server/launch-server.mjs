@@ -204,10 +204,18 @@ export async function executeServerLaunch(input, onStep) {
 
   const client = new Client(net.wss);
   await client.connect();
-  const txs = {};
+  let txs = {};
   let currentStep = null;
+  let checkpoint = null;
 
   try {
+    const resume = input.resume ?? null;
+    if (resume?.txs) txs = { ...resume.txs };
+    const completed = new Set(resume?.completedSteps ?? []);
+    let escrowMeta = resume?.escrowMeta ?? null;
+    let ammCreateHash = resume?.ammCreateHash ?? null;
+    let sniper = resume?.sniper ?? null;
+
     let reserveBase = 1_000_000n;
     let reserveInc = 200_000n;
     try {
@@ -221,50 +229,73 @@ export async function executeServerLaunch(input, onStep) {
 
     let ownerBalance = 0n;
     let ownerCount = 0n;
-    try {
-      const info = await client.request({
-        command: 'account_info',
-        account: input.wallet.address,
-        ledger_index: 'validated',
-      });
-      ownerBalance = BigInt(info.result?.account_data?.Balance ?? '0');
-      ownerCount = BigInt(info.result?.account_data?.OwnerCount ?? 0);
-    } catch {
-      throw new ServerLaunchError(
-        'This wallet has no XRP on the selected network. Fund it first, then launch again.',
-        null,
-        {},
-        { code: 'INSUFFICIENT_XRP' },
-      );
+    if (!resume) {
+      try {
+        const info = await client.request({
+          command: 'account_info',
+          account: input.wallet.address,
+          ledger_index: 'validated',
+        });
+        ownerBalance = BigInt(info.result?.account_data?.Balance ?? '0');
+        ownerCount = BigInt(info.result?.account_data?.OwnerCount ?? 0);
+      } catch {
+        throw new ServerLaunchError(
+          'This wallet has no XRP on the selected network. Fund it first, then launch again.',
+          null,
+          {},
+          { code: 'INSUFFICIENT_XRP' },
+        );
+      }
     }
 
-    const ownerReserve = reserveBase + ownerCount * reserveInc;
-    const spendable = ownerBalance - ownerReserve;
     const costs = estimateServerLaunch({
-      liquidityDrops: liquidity.drops,
-      devPercent,
-      baseDrops: reserveBase,
-      incDrops: reserveInc,
-      feeDrops,
-      escrow: escrowEnabled,
-    });
-    if (spendable < costs.requiredSpendable) {
-      const shortfall = costs.requiredSpendable - spendable;
-      throw new ServerLaunchError(
-        `Not enough spendable XRP. Add ${dropsToXrpString(shortfall)} XRP. You need ${dropsToXrpString(costs.requiredSpendable)} XRP available for this launch.`,
-        null,
-        {},
-        {
-          code: 'INSUFFICIENT_XRP',
-          shortfallDrops: shortfall.toString(),
-          requiredSpendableDrops: costs.requiredSpendable.toString(),
-          ownerReserveDrops: ownerReserve.toString(),
-        },
-      );
+        liquidityDrops: liquidity.drops,
+        devPercent,
+        baseDrops: reserveBase,
+        incDrops: reserveInc,
+        feeDrops,
+        escrow: escrowEnabled,
+      });
+      if (!resume) {
+        const ownerReserve = reserveBase + ownerCount * reserveInc;
+        const spendable = ownerBalance - ownerReserve;
+        if (spendable < costs.requiredSpendable) {
+        const shortfall = costs.requiredSpendable - spendable;
+        throw new ServerLaunchError(
+          `Not enough spendable XRP. Add ${dropsToXrpString(shortfall)} XRP. You need ${dropsToXrpString(costs.requiredSpendable)} XRP available for this launch.`,
+          null,
+          {},
+          {
+            code: 'INSUFFICIENT_XRP',
+            shortfallDrops: shortfall.toString(),
+            requiredSpendableDrops: costs.requiredSpendable.toString(),
+            ownerReserveDrops: ownerReserve.toString(),
+          },
+        );
+      }
     }
 
-    const issuerWallet = Wallet.generate();
-    const poolWallet = Wallet.generate();
+    const issuerWallet = resume?.issuerSeed ? Wallet.fromSeed(resume.issuerSeed) : Wallet.generate();
+    const poolWallet = resume?.poolSeed ? Wallet.fromSeed(resume.poolSeed) : Wallet.generate();
+
+    checkpoint = {
+      issuerSeed: issuerWallet.seed,
+      poolSeed: poolWallet.seed,
+      completedSteps: [...completed],
+      txs: { ...txs },
+      escrowMeta,
+      ammCreateHash,
+      sniper,
+    };
+    const saveCheckpoint = () => {
+      checkpoint.completedSteps = [...completed];
+      checkpoint.txs = { ...txs };
+      checkpoint.escrowMeta = escrowMeta;
+      checkpoint.ammCreateHash = ammCreateHash;
+      checkpoint.sniper = sniper;
+      input.onCheckpoint?.(checkpoint);
+    };
+    saveCheckpoint();
 
     const submitOwnerTx = async (tx) => {
       const maxAttempts = 4;
@@ -336,16 +367,24 @@ export async function executeServerLaunch(input, onStep) {
 
     const run = async (id, action) => {
       currentStep = id;
+      if (completed.has(id)) {
+        onStep?.({ id, status: 'done', hash: txs[id] });
+        currentStep = null;
+        return txs[id];
+      }
       onStep?.({ id, status: 'active' });
       try {
         const hash = await action();
         txs[id] = hash;
+        completed.add(id);
         onStep?.({ id, status: 'done', hash });
         currentStep = null;
+        saveCheckpoint();
         return hash;
       } catch (error) {
         const message = errorMessage(error);
         onStep?.({ id, status: 'error', error: message });
+        saveCheckpoint();
         throw new ServerLaunchError(message, id, { ...txs }, { cause: error });
       }
     };
@@ -442,37 +481,41 @@ export async function executeServerLaunch(input, onStep) {
     }
 
     // Lock the dev claim tokens in escrow until the release time.
-    let escrowMeta = null;
     if (escrowEnabled) {
       const nowUnix = Math.floor(Date.now() / 1000);
       const releaseUnix = Math.max(escrowRequestedUnix, nowUnix + ESCROW_MIN_DELAY_SECONDS);
       const cancelUnix = releaseUnix + ESCROW_CANCEL_WINDOW_SECONDS;
-      let sequence = null;
-      const hash = await run('devEscrow', async () => {
-        const sent = await submitOwnerTxDetailed({
-          TransactionType: 'EscrowCreate',
-          Destination: input.wallet.address,
-          Amount: {
-            currency: currencyCode,
-            issuer: issuerWallet.address,
-            value: devTokens.toString(),
-          },
-          FinishAfter: unixToRipple(releaseUnix),
-          CancelAfter: unixToRipple(cancelUnix),
+      if (!completed.has('devEscrow')) {
+        let sequence = null;
+        const hash = await run('devEscrow', async () => {
+          const sent = await submitOwnerTxDetailed({
+            TransactionType: 'EscrowCreate',
+            Destination: input.wallet.address,
+            Amount: {
+              currency: currencyCode,
+              issuer: issuerWallet.address,
+              value: devTokens.toString(),
+            },
+            FinishAfter: unixToRipple(releaseUnix),
+            CancelAfter: unixToRipple(cancelUnix),
+          });
+          sequence = sent.sequence;
+          return sent.hash;
         });
-        sequence = sent.sequence;
-        return sent.hash;
-      });
-      escrowMeta = {
-        sequence,
-        txHash: hash,
-        owner: input.wallet.address,
-        issuer: issuerWallet.address,
-        currencyCode,
-        amount: devTokens.toString(),
-        finishAfterUnix: releaseUnix,
-        cancelAfterUnix: cancelUnix,
-      };
+        escrowMeta = {
+          sequence,
+          txHash: hash,
+          owner: input.wallet.address,
+          issuer: issuerWallet.address,
+          currencyCode,
+          amount: devTokens.toString(),
+          finishAfterUnix: releaseUnix,
+          cancelAfterUnix: cancelUnix,
+        };
+        saveCheckpoint();
+      } else {
+        onStep?.({ id: 'devEscrow', status: 'done', hash: txs.devEscrow });
+      }
     }
 
     // Sniper steps never stop a launch. Failures are reported in the result.
@@ -480,16 +523,23 @@ export async function executeServerLaunch(input, onStep) {
     const sniperEnabled = isSniperEnabled(input.network) && Boolean(input.telegramUserId);
     const runSniper = async (id, action) => {
       if (!sniperEnabled) return null;
+      if (completed.has(id)) {
+        onStep?.({ id, status: 'done', ...(txs[id] ? { hash: txs[id] } : {}) });
+        return { ok: true };
+      }
       currentStep = id;
       onStep?.({ id, status: 'active' });
       try {
         const value = await action();
         if (id === 'snipe') txs.snipe = value.txHash;
+        completed.add(id);
         onStep?.({ id, status: 'done', ...(value.txHash ? { hash: value.txHash } : {}) });
+        saveCheckpoint();
         return { ok: true, ...value };
       } catch (error) {
         const message = errorMessage(error);
         onStep?.({ id, status: 'error', error: message });
+        saveCheckpoint();
         return { ok: false, error: message };
       } finally {
         currentStep = null;
@@ -505,42 +555,51 @@ export async function executeServerLaunch(input, onStep) {
     // Open the sniper trust line for the new token before the pool exists.
     const sniperTrust = await runSniper('snipeTrust', () => sniperTrustLine(client, sniperArgs));
 
-    const ammCreateHash = await run('ammCreate', () =>
-      submitLocalTx(
-        client,
-        poolWallet,
-        {
-          TransactionType: 'AMMCreate',
-          Amount: liquidity.drops.toString(),
-          Amount2: {
-            currency: currencyCode,
-            issuer: issuerWallet.address,
-            value: poolTokens.toString(),
+    if (!completed.has('ammCreate')) {
+      ammCreateHash = await run('ammCreate', () =>
+        submitLocalTx(
+          client,
+          poolWallet,
+          {
+            TransactionType: 'AMMCreate',
+            Amount: liquidity.drops.toString(),
+            Amount2: {
+              currency: currencyCode,
+              issuer: issuerWallet.address,
+              value: poolTokens.toString(),
+            },
+            TradingFee: tradingFee,
           },
-          TradingFee: tradingFee,
-        },
-        reserveInc.toString(),
-      ),
-    );
+          reserveInc.toString(),
+        ),
+      );
+      saveCheckpoint();
+    } else {
+      onStep?.({ id: 'ammCreate', status: 'done', hash: txs.ammCreate });
+    }
 
     // First buy: sent right after the pool is validated, before the lock steps.
-    let sniper = null;
     if (sniperEnabled) {
-      sniper = await runSniper('snipe', () => {
-        if (!sniperTrust?.ok) throw new Error(sniperTrust?.error ?? 'The sniper wallet is not ready.');
-        return sniperFirstBuy(client, sniperArgs);
-      });
-      recordSniperTrade({
-        network: input.network,
-        issuer: issuerWallet.address,
-        ticker,
-        address: sniper.address ?? null,
-        txHash: sniper.txHash ?? null,
-        xrpDrops: sniper.xrpDrops ?? '0',
-        tokens: sniper.tokens ?? '',
-        status: sniper.ok ? 'success' : 'failed',
-        error: sniper.error ?? null,
-      });
+      if (!completed.has('snipe')) {
+        sniper = await runSniper('snipe', () => {
+          if (!sniperTrust?.ok) throw new Error(sniperTrust?.error ?? 'The sniper wallet is not ready.');
+          return sniperFirstBuy(client, sniperArgs);
+        });
+        recordSniperTrade({
+          network: input.network,
+          issuer: issuerWallet.address,
+          ticker,
+          address: sniper.address ?? null,
+          txHash: sniper.txHash ?? null,
+          xrpDrops: sniper.xrpDrops ?? '0',
+          tokens: sniper.tokens ?? '',
+          status: sniper.ok ? 'success' : 'failed',
+          error: sniper.error ?? null,
+        });
+        saveCheckpoint();
+      } else {
+        onStep?.({ id: 'snipe', status: 'done', ...(txs.snipe ? { hash: txs.snipe } : {}) });
+      }
     }
 
     await run('lockIssuerKey', () =>
@@ -587,8 +646,13 @@ export async function executeServerLaunch(input, onStep) {
       feeAddress: input.feeAddress,
     };
   } catch (error) {
-    if (error instanceof ServerLaunchError) throw error;
-    throw new ServerLaunchError(errorMessage(error), currentStep, { ...txs }, { cause: error });
+    if (error instanceof ServerLaunchError) {
+      error.resumeCheckpoint = checkpoint;
+      throw error;
+    }
+    const e = new ServerLaunchError(errorMessage(error), currentStep, { ...txs }, { cause: error });
+    e.resumeCheckpoint = checkpoint;
+    throw e;
   } finally {
     try {
       await client.disconnect();

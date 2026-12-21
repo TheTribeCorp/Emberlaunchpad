@@ -5,7 +5,8 @@
  * with a separate test database, then acts as a Telegram user:
  *   /start -> create wallet -> /fund -> external wallet sends XRP ->
  *   /launch (all steps + logo) -> confirm -> on-chain launch -> edit name ->
- *   /fees and /mytokens.
+ *   /fees and /mytokens. Then two more launches: dev tokens claimed at launch,
+ *   and dev tokens held with Claim later until claimed in My tokens.
  *
  * Run: npm run smoke:bot
  */
@@ -470,7 +471,7 @@ async function main() {
     'Dev claim: <b>5%</b>',
     'Dev tokens: escrow until',
     'Launch fee (10% of LP): <b>1 XRP</b>',
-    'XRP needed for launch: <b>14.125 XRP</b>',
+    'XRP needed for launch: <b>13.925 XRP</b>',
     'Wallet balance: 25 XRP',
   ]) {
     if (!confirmText.includes(expected)) throw new Error(`Confirm summary is missing "${expected}".\n${confirmText}`);
@@ -992,6 +993,215 @@ async function main() {
     throw new Error(`Claimed dev tokens are not in the wallet: ${claimLine?.balance ?? 'none'}`);
   }
   console.log('PASS claim launch sent the dev tokens to the dev wallet with no escrow.');
+
+  /* 11. Third launch: Claim later -> tokens hang in escrow, hidden from holders -> claim in My tokens */
+  const laterClient = new Client('wss://s.altnet.rippletest.net:51233');
+  await laterClient.connect();
+  try {
+    if (!faucetWallet) throw new Error('Faucet wallet is missing.');
+    const prepared = await laterClient.autofill({
+      TransactionType: 'Payment',
+      Account: faucetWallet.address,
+      Destination: botAddress,
+      Amount: '20000000', // 20 XRP
+    });
+    const signed = faucetWallet.sign(prepared);
+    const result = await laterClient.submitAndWait(signed.tx_blob);
+    const code = (result.result as { meta?: { TransactionResult?: string } }).meta?.TransactionResult;
+    if (code !== 'tesSUCCESS') throw new Error(`Third funding payment failed: ${code}`);
+  } finally {
+    await laterClient.disconnect();
+  }
+
+  from = mark();
+  await userText('/launch');
+  await waitForMessage('later launch step 1', (m) => m.text.includes('Step 1 of 12'), from);
+  await userText('Ember Later Token');
+  await waitForMessage('later launch step 2', (m) => m.text.includes('Step 2 of 12'), from);
+  await userText('BOTLAT');
+  const laterDesc = await waitForMessage('later launch step 3', (m) => m.text.includes('Step 3 of 12'), from);
+  from = mark();
+  await click('flow:skip:description', laterDesc.message_id);
+  const laterSupply = await waitForMessage('later launch step 4', (m) => m.text.includes('Step 4 of 12'), from);
+  from = mark();
+  await click('flow:supply:100000000', laterSupply.message_id);
+  const laterLiq = await waitForMessage('later launch step 5', (m) => m.text.includes('Step 5 of 12'), from);
+  from = mark();
+  await click('flow:liq:10', laterLiq.message_id);
+  await waitForMessage('later launch step 6', (m) => m.text.includes('Step 6 of 12'), from);
+  from = mark();
+  await userText('0.3');
+  const laterDev = await waitForMessage('later launch step 7', (m) => m.text.includes('Step 7 of 12'), from);
+  from = mark();
+  await click('flow:dev:5', laterDev.message_id);
+  const laterEscrow = await waitForMessage('later launch step 8', (m) => m.text.includes('Step 8 of 12'), from);
+  const laterButton = findButton(laterEscrow, 'flow:escrow:later');
+  if (!laterButton || !laterButton.text.includes('Claim later')) {
+    throw new Error('Dev tokens step has no Claim later button.');
+  }
+  from = mark();
+  await click('flow:escrow:later', laterEscrow.message_id);
+  const laterLogo = await waitForMessage('later launch step 9', (m) => m.text.includes('Step 9 of 12'), from);
+  from = mark();
+  await click('flow:skip:logo', laterLogo.message_id);
+  const laterWeb = await waitForMessage('later launch step 10', (m) => m.text.includes('Step 10 of 12'), from);
+  from = mark();
+  await click('flow:skip:website', laterWeb.message_id);
+  const laterTw = await waitForMessage('later launch step 11', (m) => m.text.includes('Step 11 of 12'), from);
+  from = mark();
+  await click('flow:skip:twitter', laterTw.message_id);
+  const laterTg = await waitForMessage('later launch step 12', (m) => m.text.includes('Step 12 of 12'), from);
+  from = mark();
+  await click('flow:skip:telegram', laterTg.message_id);
+  const laterStart = mark();
+  const laterConfirm = await waitForMessage(
+    'later confirm',
+    (m) => m.text.includes('Final check: launch $BOTLAT?') && m.text.includes('You have enough XRP'),
+    laterStart,
+  );
+  if (!laterConfirm.text.includes('Dev tokens: locked on-chain until you claim in My tokens')) {
+    throw new Error(`Claim later confirm summary is wrong.\n${laterConfirm.text}`);
+  }
+  if (laterConfirm.text.includes('escrow until')) throw new Error('Claim later should not show a timed escrow.');
+  await click('flow:confirm', laterConfirm.message_id);
+  const laterSuccess = await waitForMessage(
+    'later launch success',
+    (m) => m.text.includes('$BOTLAT is live on Testnet'),
+    laterStart,
+    140_000,
+  );
+  if (!laterSuccess.text.includes('Dev tokens locked for later:')) {
+    throw new Error(`Claim later success message is missing the locked dev tokens.\n${laterSuccess.text}`);
+  }
+  if (!laterSuccess.text.includes('hidden from holder lists')) {
+    throw new Error(`Claim later success message does not say the tokens are hidden.\n${laterSuccess.text}`);
+  }
+  const laterEditButton = laterSuccess.keyboard.flat().find((b) => b.callback_data?.startsWith('edit:menu:'));
+  if (!laterEditButton?.callback_data) throw new Error('Claim later success message has no Edit metadata button.');
+  const laterTokenId = laterEditButton.callback_data.slice('edit:menu:'.length);
+  db = new DatabaseSync(DB_PATH);
+  const laterToken = db.prepare('SELECT * FROM tokens WHERE id = ?').get(laterTokenId) as
+    | Record<string, string>
+    | undefined;
+  if (!laterToken) throw new Error('Claim later token was not saved.');
+  const laterTxs = JSON.parse(laterToken.txs_json) as Record<string, string>;
+  for (const key of ['issuerLock', 'devTrust', 'issueDev', 'devEscrow']) {
+    if (!laterTxs[key]) throw new Error(`Claim later launch is missing the ${key} transaction.`);
+  }
+  let claimRow = db.prepare('SELECT * FROM dev_claims WHERE token_id = ?').get(laterTokenId) as
+    | Record<string, string | number>
+    | undefined;
+  if (!claimRow) throw new Error('Claim later row was not saved in dev_claims.');
+  if (String(claimRow.amount) !== '5000000') throw new Error('Claim later amount is not the 5% dev claim.');
+  if (claimRow.status !== 'pending' || claimRow.owner !== botAddress) {
+    throw new Error('Claim later row should be pending for the creator wallet.');
+  }
+  if (claimRow.create_tx_hash !== laterTxs.devEscrow) {
+    throw new Error('Claim later row does not match the escrow transaction.');
+  }
+  if (!claimRow.escrow_sequence || !claimRow.escrow_condition || !claimRow.encrypted_fulfillment) {
+    throw new Error('Claim later row is missing the escrow sequence, condition or claim key.');
+  }
+
+  const escrowObjects = await fetch('https://s.altnet.rippletest.net:51234', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      method: 'account_objects',
+      params: [{ account: botAddress, type: 'escrow', ledger_index: 'validated' }],
+    }),
+  }).then((r) => r.json() as Promise<{ result?: { account_objects?: Array<Record<string, unknown>> } }>);
+  const escrowObject = (escrowObjects.result?.account_objects ?? []).find(
+    (obj) =>
+      obj.Condition === claimRow.escrow_condition &&
+      Number(obj.CancelAfter) === 0xffffffff &&
+      (obj.Amount as Record<string, string> | undefined)?.value === '5000000',
+  );
+  if (!escrowObject) {
+    throw new Error('Claim later escrow object with the saved condition is not on-chain.');
+  }
+
+  // The creators balance in the holders list is the issuer trust line for the bot wallet.
+  // A zero balance means the tokens are not in the wallet and not in the holders list.
+  const readHolderBalance = async (issuer: string, currencyCode: string): Promise<number> => {
+    const response = await fetch('https://s.altnet.rippletest.net:51234', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'account_lines',
+        params: [{ account: issuer, ledger_index: 'validated', limit: 400 }],
+      }),
+    }).then((r) => r.json() as Promise<{ result?: { lines?: Array<Record<string, string>> } }>);
+    const line = (response.result?.lines ?? []).find(
+      (entry) => entry.account === botAddress && entry.currency === currencyCode,
+    );
+    return line ? Math.abs(Number(line.balance)) : 0;
+  };
+  const balanceBefore = await readHolderBalance(laterToken.issuer, laterToken.currency_code);
+  if (balanceBefore !== 0) {
+    throw new Error(`Dev tokens must not be in the wallet or the holders list before claim: ${balanceBefore}`);
+  }
+  console.log('PASS Claim later holds the dev tokens in a pending on-chain escrow; they are not in the wallet and not in the holders list.');
+
+  /* 11b. Claim from My tokens */
+  const myTokensButton = findButton(laterSuccess, 'menu:tokens');
+  if (!myTokensButton || !myTokensButton.text.includes('My tokens')) {
+    throw new Error('Claim later success message has no My tokens button.');
+  }
+  from = mark();
+  await click('menu:tokens', laterSuccess.message_id);
+  const laterMyTokens = await waitForMessage('my tokens with pending claim', (m) => m.text.includes('Unclaimed dev allocation'), from);
+  if (!laterMyTokens.text.includes('Unclaimed dev allocation: <b>5,000,000 $BOTLAT</b>')) {
+    throw new Error(`My tokens does not show the unclaimed dev allocation.\n${laterMyTokens.text}`);
+  }
+  const claimButton = findButton(laterMyTokens, `devclaim:${claimRow.id}`);
+  if (!claimButton || !claimButton.text.includes('Claim 5,000,000 $BOTLAT')) {
+    throw new Error('My tokens has no Claim button for the pending dev allocation.');
+  }
+  from = mark();
+  await userText('/lock');
+  await waitForMessage('keys locked before claim', (m) => m.text.includes('Keys locked'), from);
+  from = mark();
+  await click(`devclaim:${claimRow.id}`, laterMyTokens.message_id);
+  await waitForMessage('claim unlock prompt', (m) => m.text.includes('Unlock your wallet'), from);
+  from = mark();
+  await userText(botPhrase);
+  const claimedMessage = await waitForMessage('dev tokens claimed', (m) => m.text.includes('<b>Dev tokens claimed</b>'), from, 90_000);
+  if (!claimedMessage.text.includes('5,000,000 $BOTLAT')) {
+    throw new Error(`Claim result is missing the token amount.\n${claimedMessage.text}`);
+  }
+  db = new DatabaseSync(DB_PATH);
+  claimRow = db.prepare('SELECT * FROM dev_claims WHERE id = ?').get(claimRow.id) as
+    | Record<string, string | number>
+    | undefined;
+  if (claimRow?.status !== 'claimed' || !claimRow.claim_tx_hash) {
+    throw new Error('Claim later row was not marked claimed with a transaction hash.');
+  }
+  const claimTx = await rpcTx(String(claimRow.claim_tx_hash));
+  const claimTxMeta = claimTx.meta as { TransactionResult?: string } | undefined;
+  if (
+    claimTx.TransactionType !== 'EscrowFinish' ||
+    claimTx.Account !== botAddress ||
+    claimTxMeta?.TransactionResult !== 'tesSUCCESS' ||
+    claimTx.validated !== true
+  ) {
+    throw new Error('Claim transaction is not a validated EscrowFinish from the creator wallet.');
+  }
+  const balanceAfter = await readHolderBalance(laterToken.issuer, laterToken.currency_code);
+  if (balanceAfter !== 5_000_000) {
+    throw new Error(`Dev tokens are not in the wallet and the holders list after claim: ${balanceAfter}`);
+  }
+  from = mark();
+  await userText('/mytokens');
+  const laterTokensAgain = await waitForMessage(
+    'my tokens after claim',
+    (m) => m.text.includes('$BOTLAT') && m.text.includes('Dev allocation claimed to your wallet.'),
+    from,
+  );
+  if (findButton(laterTokensAgain, `devclaim:${claimRow.id}`)) {
+    throw new Error('My tokens still shows the Claim button after the claim.');
+  }
+  console.log('PASS Claim in My tokens released the dev tokens; they are now in the wallet and in the holders list.');
 
   console.log('\nPASS: Telegram bot smoke test completed.');
 }

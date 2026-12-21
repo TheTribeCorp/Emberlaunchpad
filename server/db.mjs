@@ -167,6 +167,26 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS dev_claims (
+    id TEXT PRIMARY KEY,
+    network TEXT NOT NULL,
+    token_id TEXT,
+    telegram_user_id TEXT,
+    owner TEXT NOT NULL,
+    claim_address TEXT NOT NULL,
+    encrypted_seed TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    currency_code TEXT NOT NULL,
+    ticker TEXT,
+    amount TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    claim_tx_hash TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_dev_claims_owner ON dev_claims(owner, network);
+
   CREATE TABLE IF NOT EXISTS dev_earnings (
     id TEXT PRIMARY KEY,
     network TEXT NOT NULL,
@@ -683,6 +703,67 @@ export function updateDevEscrow(id, fields, updatedAt) {
     id,
   );
   return getDevEscrow(id);
+}
+
+/* ---------- Dev claim-later allocations ---------- */
+
+export function insertDevClaim(claim) {
+  const now = claim.createdAt ?? new Date().toISOString();
+  db.prepare(
+    `INSERT INTO dev_claims (
+      id, network, token_id, telegram_user_id, owner, claim_address, encrypted_seed, issuer,
+      currency_code, ticker, amount, status, claim_tx_hash, error, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    claim.id,
+    claim.network,
+    claim.tokenId ?? null,
+    claim.telegramUserId ?? null,
+    claim.owner,
+    claim.claimAddress,
+    claim.encryptedSeed,
+    claim.issuer,
+    claim.currencyCode,
+    claim.ticker ?? null,
+    claim.amount,
+    claim.status ?? 'pending',
+    claim.claimTxHash ?? null,
+    claim.error ?? null,
+    now,
+    claim.updatedAt ?? now,
+  );
+  return getDevClaim(claim.id);
+}
+
+export function getDevClaim(id) {
+  return db.prepare('SELECT * FROM dev_claims WHERE id = ?').get(id) ?? null;
+}
+
+export function getDevClaimByTokenId(tokenId) {
+  return db.prepare('SELECT * FROM dev_claims WHERE token_id = ? ORDER BY created_at DESC LIMIT 1').get(tokenId) ?? null;
+}
+
+export function listDevClaimsByOwner(owner, network) {
+  return network
+    ? db
+        .prepare('SELECT * FROM dev_claims WHERE owner = ? AND network = ? ORDER BY created_at DESC LIMIT 100')
+        .all(owner, network)
+    : db.prepare('SELECT * FROM dev_claims WHERE owner = ? ORDER BY created_at DESC LIMIT 100').all(owner);
+}
+
+export function updateDevClaim(id, fields, updatedAt) {
+  const current = getDevClaim(id);
+  if (!current) return null;
+  db.prepare(
+    `UPDATE dev_claims SET status = ?, claim_tx_hash = ?, error = ?, updated_at = ? WHERE id = ?`,
+  ).run(
+    fields.status ?? current.status,
+    fields.claimTxHash ?? current.claim_tx_hash,
+    Object.hasOwn(fields, 'error') ? fields.error : current.error,
+    updatedAt ?? new Date().toISOString(),
+    id,
+  );
+  return getDevClaim(id);
 }
 
 /* ---------- Settings ---------- */

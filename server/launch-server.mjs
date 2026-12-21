@@ -53,20 +53,24 @@ export function estimateServerLaunch({
   incDrops,
   feeDrops = launchFeeDrops(liquidityDrops),
   escrow = false,
+  claimLater = false,
 }) {
   const issuerFunding = baseDrops + 25_000n;
   const poolFunding = liquidityDrops + baseDrops + 3n * incDrops + 25_000n;
-  const devTrustReserve = devPercent > 0 ? incDrops : 0n;
+  const devTrustReserve = devPercent > 0 && !claimLater && !escrow ? incDrops : 0n;
   const escrowReserve = devPercent > 0 && escrow ? incDrops : 0n;
+  // Claim later: fund a claim account with one owner reserve (trust line) plus fees.
+  const claimFunding = devPercent > 0 && claimLater && !escrow ? baseDrops + incDrops + 100_000n : 0n;
   const ownerFeeBuffer = 75_000n;
   const requiredSpendable =
-    issuerFunding + poolFunding + feeDrops + devTrustReserve + escrowReserve + ownerFeeBuffer;
+    issuerFunding + poolFunding + feeDrops + devTrustReserve + escrowReserve + claimFunding + ownerFeeBuffer;
   return {
     issuerFunding,
     poolFunding,
     feeDrops,
     devTrustReserve,
     escrowReserve,
+    claimFunding,
     ownerFeeBuffer,
     requiredSpendable,
     // Total wallet balance needed when the wallet has no other reserves or trust lines.
@@ -204,6 +208,8 @@ export async function executeServerLaunch(input, onStep) {
     escrowRequestedUnix = Math.floor(ms / 1000);
   }
   const escrowEnabled = escrowRequestedUnix !== null;
+  // Claim later: issue the dev tokens to a claim account that the bot holds for the creator.
+  const claimLater = Boolean(input.claimLater) && devTokens > 0n && !escrowEnabled;
 
   const client = new Client(net.wss);
   await client.connect();
@@ -218,6 +224,7 @@ export async function executeServerLaunch(input, onStep) {
     let escrowMeta = resume?.escrowMeta ?? null;
     let ammCreateHash = resume?.ammCreateHash ?? null;
     let sniper = resume?.sniper ?? null;
+    let claimSeed = resume?.claimSeed ?? null;
 
     let reserveBase = 1_000_000n;
     let reserveInc = 200_000n;
@@ -258,6 +265,7 @@ export async function executeServerLaunch(input, onStep) {
         incDrops: reserveInc,
         feeDrops,
         escrow: escrowEnabled,
+        claimLater,
       });
       if (!resume) {
         const ownerReserve = reserveBase + ownerCount * reserveInc;
@@ -280,10 +288,17 @@ export async function executeServerLaunch(input, onStep) {
 
     const issuerWallet = resume?.issuerSeed ? Wallet.fromSeed(resume.issuerSeed) : Wallet.generate();
     const poolWallet = resume?.poolSeed ? Wallet.fromSeed(resume.poolSeed) : Wallet.generate();
+    const claimWallet = claimLater
+      ? claimSeed
+        ? Wallet.fromSeed(claimSeed)
+        : Wallet.generate()
+      : null;
+    if (claimWallet) claimSeed = claimWallet.seed;
 
     checkpoint = {
       issuerSeed: issuerWallet.seed,
       poolSeed: poolWallet.seed,
+      claimSeed,
       completedSteps: [...completed],
       txs: { ...txs },
       escrowMeta,
@@ -296,6 +311,7 @@ export async function executeServerLaunch(input, onStep) {
       checkpoint.escrowMeta = escrowMeta;
       checkpoint.ammCreateHash = ammCreateHash;
       checkpoint.sniper = sniper;
+      checkpoint.claimSeed = claimSeed;
       input.onCheckpoint?.(checkpoint);
     };
     saveCheckpoint();
@@ -444,6 +460,17 @@ export async function executeServerLaunch(input, onStep) {
       );
     }
 
+    // Fund the claim account for claim later. It holds one owner reserve and fees.
+    if (claimLater) {
+      await run('claimFund', () =>
+        submitOwnerTx({
+          TransactionType: 'Payment',
+          Destination: claimWallet.address,
+          Amount: costs.claimFunding.toString(),
+        }),
+      );
+    }
+
     await run('poolTrust', () =>
       submitLocalTx(client, poolWallet, {
         TransactionType: 'TrustSet',
@@ -455,7 +482,18 @@ export async function executeServerLaunch(input, onStep) {
       }),
     );
 
-    if (devTokens > 0n) {
+    if (devTokens > 0n && claimLater) {
+      await run('claimTrust', () =>
+        submitLocalTx(client, claimWallet, {
+          TransactionType: 'TrustSet',
+          LimitAmount: {
+            currency: currencyCode,
+            issuer: issuerWallet.address,
+            value: devTokens.toString(),
+          },
+        }),
+      );
+    } else if (devTokens > 0n) {
       await run('devTrust', () =>
         submitOwnerTx({
           TransactionType: 'TrustSet',
@@ -484,7 +522,7 @@ export async function executeServerLaunch(input, onStep) {
       await run('issueDev', () =>
         submitLocalTx(client, issuerWallet, {
           TransactionType: 'Payment',
-          Destination: input.wallet.address,
+          Destination: claimLater ? claimWallet.address : input.wallet.address,
           Amount: {
             currency: currencyCode,
             issuer: issuerWallet.address,
@@ -655,6 +693,15 @@ export async function executeServerLaunch(input, onStep) {
       ammCreateHash,
       sniper,
       escrow: escrowMeta,
+      claim: claimWallet
+        ? {
+            address: claimWallet.address,
+            seed: claimWallet.seed,
+            issuer: issuerWallet.address,
+            currencyCode,
+            amount: devTokens.toString(),
+          }
+        : null,
       feeDrops: feeDrops.toString(),
       feeXrp: dropsToXrpString(feeDrops),
       feeAddress: input.feeAddress,

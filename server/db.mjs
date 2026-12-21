@@ -7,6 +7,18 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 
+// The first claim-later build used a separate claim account. That table was
+// never used in production. Drop it so the escrow-based schema can be created.
+const legacyDevClaims = db
+  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dev_claims'")
+  .get();
+if (legacyDevClaims) {
+  const columns = db.prepare('PRAGMA table_info(dev_claims)').all();
+  if (columns.some((column) => column.name === 'claim_address')) {
+    db.exec('DROP TABLE dev_claims');
+  }
+}
+
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
@@ -173,12 +185,15 @@ db.exec(`
     token_id TEXT,
     telegram_user_id TEXT,
     owner TEXT NOT NULL,
-    claim_address TEXT NOT NULL,
-    encrypted_seed TEXT NOT NULL,
     issuer TEXT NOT NULL,
     currency_code TEXT NOT NULL,
     ticker TEXT,
     amount TEXT NOT NULL,
+    escrow_sequence INTEGER NOT NULL,
+    escrow_condition TEXT NOT NULL,
+    encrypted_fulfillment TEXT NOT NULL,
+    escrow_cancel_after INTEGER,
+    create_tx_hash TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     claim_tx_hash TEXT,
     error TEXT,
@@ -711,21 +726,25 @@ export function insertDevClaim(claim) {
   const now = claim.createdAt ?? new Date().toISOString();
   db.prepare(
     `INSERT INTO dev_claims (
-      id, network, token_id, telegram_user_id, owner, claim_address, encrypted_seed, issuer,
-      currency_code, ticker, amount, status, claim_tx_hash, error, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, network, token_id, telegram_user_id, owner, issuer, currency_code, ticker, amount,
+      escrow_sequence, escrow_condition, encrypted_fulfillment, escrow_cancel_after, create_tx_hash,
+      status, claim_tx_hash, error, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     claim.id,
     claim.network,
     claim.tokenId ?? null,
     claim.telegramUserId ?? null,
     claim.owner,
-    claim.claimAddress,
-    claim.encryptedSeed,
     claim.issuer,
     claim.currencyCode,
     claim.ticker ?? null,
     claim.amount,
+    Number(claim.escrowSequence),
+    claim.condition,
+    claim.encryptedFulfillment,
+    claim.cancelAfter === undefined || claim.cancelAfter === null ? null : Number(claim.cancelAfter),
+    claim.createTxHash ?? null,
     claim.status ?? 'pending',
     claim.claimTxHash ?? null,
     claim.error ?? null,

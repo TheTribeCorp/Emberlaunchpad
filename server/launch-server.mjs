@@ -16,7 +16,9 @@ import {
 import { getReserves } from './chain.mjs';
 import {
   ESCROW_CANCEL_WINDOW_SECONDS,
+  ESCROW_MAX_CANCEL_AFTER,
   ESCROW_MIN_DELAY_SECONDS,
+  createClaimCondition,
   unixToRipple,
 } from './escrow.mjs';
 import {
@@ -57,10 +59,11 @@ export function estimateServerLaunch({
 }) {
   const issuerFunding = baseDrops + 25_000n;
   const poolFunding = liquidityDrops + baseDrops + 3n * incDrops + 25_000n;
-  const devTrustReserve = devPercent > 0 && !claimLater && !escrow ? incDrops : 0n;
-  const escrowReserve = devPercent > 0 && escrow ? incDrops : 0n;
-  // Claim later: fund a claim account with one owner reserve (trust line) plus fees.
-  const claimFunding = devPercent > 0 && claimLater && !escrow ? baseDrops + incDrops + 100_000n : 0n;
+  // Every dev mode opens one trust line in the creator wallet.
+  const devTrustReserve = devPercent > 0 ? incDrops : 0n;
+  const escrowReserve = 0n;
+  // Claim later locks the tokens in escrow. It needs no separate account.
+  const claimFunding = 0n;
   const ownerFeeBuffer = 75_000n;
   const requiredSpendable =
     issuerFunding + poolFunding + feeDrops + devTrustReserve + escrowReserve + claimFunding + ownerFeeBuffer;
@@ -208,7 +211,9 @@ export async function executeServerLaunch(input, onStep) {
     escrowRequestedUnix = Math.floor(ms / 1000);
   }
   const escrowEnabled = escrowRequestedUnix !== null;
-  // Claim later: issue the dev tokens to a claim account that the bot holds for the creator.
+  // Claim later: issue the dev tokens to the creator wallet, then lock them in an
+  // escrow with a secret condition. The tokens are not in any wallet or trust line
+  // until the creator claims them, so they do not show in holder lists.
   const claimLater = Boolean(input.claimLater) && devTokens > 0n && !escrowEnabled;
 
   const client = new Client(net.wss);
@@ -224,7 +229,9 @@ export async function executeServerLaunch(input, onStep) {
     let escrowMeta = resume?.escrowMeta ?? null;
     let ammCreateHash = resume?.ammCreateHash ?? null;
     let sniper = resume?.sniper ?? null;
-    let claimSeed = resume?.claimSeed ?? null;
+    let claimCondition = claimLater ? resume?.claimCondition ?? null : null;
+    let claimFulfillment = claimLater ? resume?.claimFulfillment ?? null : null;
+    let claimMeta = resume?.claimMeta ?? null;
 
     let reserveBase = 1_000_000n;
     let reserveInc = 200_000n;
@@ -288,17 +295,18 @@ export async function executeServerLaunch(input, onStep) {
 
     const issuerWallet = resume?.issuerSeed ? Wallet.fromSeed(resume.issuerSeed) : Wallet.generate();
     const poolWallet = resume?.poolSeed ? Wallet.fromSeed(resume.poolSeed) : Wallet.generate();
-    const claimWallet = claimLater
-      ? claimSeed
-        ? Wallet.fromSeed(claimSeed)
-        : Wallet.generate()
-      : null;
-    if (claimWallet) claimSeed = claimWallet.seed;
+    if (claimLater && !claimCondition) {
+      const generated = createClaimCondition();
+      claimCondition = generated.condition;
+      claimFulfillment = generated.fulfillment;
+    }
 
     checkpoint = {
       issuerSeed: issuerWallet.seed,
       poolSeed: poolWallet.seed,
-      claimSeed,
+      claimCondition,
+      claimFulfillment,
+      claimMeta,
       completedSteps: [...completed],
       txs: { ...txs },
       escrowMeta,
@@ -311,7 +319,9 @@ export async function executeServerLaunch(input, onStep) {
       checkpoint.escrowMeta = escrowMeta;
       checkpoint.ammCreateHash = ammCreateHash;
       checkpoint.sniper = sniper;
-      checkpoint.claimSeed = claimSeed;
+      checkpoint.claimCondition = claimCondition;
+      checkpoint.claimFulfillment = claimFulfillment;
+      checkpoint.claimMeta = claimMeta;
       input.onCheckpoint?.(checkpoint);
     };
     saveCheckpoint();
@@ -440,7 +450,7 @@ export async function executeServerLaunch(input, onStep) {
     );
 
     // Allow this issuer's tokens to be held in escrow (asfAllowTrustLineLocking).
-    if (escrowEnabled) {
+    if (escrowEnabled || claimLater) {
       await run('issuerLock', () =>
         submitLocalTx(client, issuerWallet, {
           TransactionType: 'AccountSet',
@@ -460,17 +470,6 @@ export async function executeServerLaunch(input, onStep) {
       );
     }
 
-    // Fund the claim account for claim later. It holds one owner reserve and fees.
-    if (claimLater) {
-      await run('claimFund', () =>
-        submitOwnerTx({
-          TransactionType: 'Payment',
-          Destination: claimWallet.address,
-          Amount: costs.claimFunding.toString(),
-        }),
-      );
-    }
-
     await run('poolTrust', () =>
       submitLocalTx(client, poolWallet, {
         TransactionType: 'TrustSet',
@@ -482,18 +481,7 @@ export async function executeServerLaunch(input, onStep) {
       }),
     );
 
-    if (devTokens > 0n && claimLater) {
-      await run('claimTrust', () =>
-        submitLocalTx(client, claimWallet, {
-          TransactionType: 'TrustSet',
-          LimitAmount: {
-            currency: currencyCode,
-            issuer: issuerWallet.address,
-            value: devTokens.toString(),
-          },
-        }),
-      );
-    } else if (devTokens > 0n) {
+    if (devTokens > 0n) {
       await run('devTrust', () =>
         submitOwnerTx({
           TransactionType: 'TrustSet',
@@ -522,7 +510,7 @@ export async function executeServerLaunch(input, onStep) {
       await run('issueDev', () =>
         submitLocalTx(client, issuerWallet, {
           TransactionType: 'Payment',
-          Destination: claimLater ? claimWallet.address : input.wallet.address,
+          Destination: input.wallet.address,
           Amount: {
             currency: currencyCode,
             issuer: issuerWallet.address,
@@ -563,6 +551,42 @@ export async function executeServerLaunch(input, onStep) {
           amount: devTokens.toString(),
           finishAfterUnix: releaseUnix,
           cancelAfterUnix: cancelUnix,
+        };
+        saveCheckpoint();
+      } else {
+        onStep?.({ id: 'devEscrow', status: 'done', hash: txs.devEscrow });
+      }
+    }
+
+    // Claim later: lock the dev tokens in a conditional escrow. Only the secret
+    // fulfillment can release them, and they are not in a trust line while locked.
+    if (claimLater) {
+      if (!completed.has('devEscrow')) {
+        let sequence = null;
+        const hash = await run('devEscrow', async () => {
+          const sent = await submitOwnerTxDetailed({
+            TransactionType: 'EscrowCreate',
+            Destination: input.wallet.address,
+            Amount: {
+              currency: currencyCode,
+              issuer: issuerWallet.address,
+              value: devTokens.toString(),
+            },
+            Condition: claimCondition,
+            CancelAfter: ESCROW_MAX_CANCEL_AFTER,
+          });
+          sequence = sent.sequence;
+          return sent.hash;
+        });
+        claimMeta = {
+          sequence,
+          txHash: hash,
+          owner: input.wallet.address,
+          issuer: issuerWallet.address,
+          currencyCode,
+          amount: devTokens.toString(),
+          condition: claimCondition,
+          cancelAfter: ESCROW_MAX_CANCEL_AFTER,
         };
         saveCheckpoint();
       } else {
@@ -693,13 +717,17 @@ export async function executeServerLaunch(input, onStep) {
       ammCreateHash,
       sniper,
       escrow: escrowMeta,
-      claim: claimWallet
+      claim: claimLater && claimMeta
         ? {
-            address: claimWallet.address,
-            seed: claimWallet.seed,
-            issuer: issuerWallet.address,
-            currencyCode,
-            amount: devTokens.toString(),
+            owner: claimMeta.owner,
+            issuer: claimMeta.issuer,
+            currencyCode: claimMeta.currencyCode,
+            amount: claimMeta.amount,
+            sequence: claimMeta.sequence,
+            condition: claimMeta.condition,
+            fulfillment: claimFulfillment,
+            cancelAfter: claimMeta.cancelAfter,
+            txHash: claimMeta.txHash,
           }
         : null,
       feeDrops: feeDrops.toString(),

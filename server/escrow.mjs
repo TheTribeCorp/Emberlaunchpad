@@ -9,6 +9,7 @@
  * - the issuer's Allow Trust Line Locking flag (asfAllowTrustLineLocking = 17)
  * - a FinishAfter time and a CancelAfter time (CancelAfter is required for tokens)
  */
+import crypto from 'node:crypto';
 import { Client } from 'xrpl';
 import { NETWORK_MAP, isNetwork } from './config.mjs';
 
@@ -18,6 +19,29 @@ export const RIPPLE_EPOCH_OFFSET = 946_684_800;
 export const ESCROW_CANCEL_WINDOW_SECONDS = 365 * 24 * 60 * 60;
 // Minimum release delay from the moment the escrow is created.
 export const ESCROW_MIN_DELAY_SECONDS = 12;
+// Token escrows need a CancelAfter time. Use the largest value so a claim-later
+// escrow stays claimable for as long as the ledger allows.
+export const ESCROW_MAX_CANCEL_AFTER = 0xffffffff;
+
+/**
+ * Make a new PREIMAGE-SHA-256 crypto-condition for a claim-later escrow.
+ * The condition goes on the ledger. Keep the fulfillment secret; it releases the tokens.
+ */
+export function createClaimCondition() {
+  const preimage = crypto.randomBytes(32);
+  const hash = crypto.createHash('sha256').update(preimage).digest();
+  const condition = Buffer.concat([
+    Buffer.from('A0258020', 'hex'),
+    hash,
+    Buffer.from('810120', 'hex'),
+  ])
+    .toString('hex')
+    .toUpperCase();
+  const fulfillment = Buffer.concat([Buffer.from('A0228020', 'hex'), preimage])
+    .toString('hex')
+    .toUpperCase();
+  return { condition, fulfillment };
+}
 
 export function unixToRipple(unixSeconds) {
   return Number(unixSeconds) - RIPPLE_EPOCH_OFFSET;
@@ -27,18 +51,23 @@ export function rippleToUnix(rippleSeconds) {
   return Number(rippleSeconds) + RIPPLE_EPOCH_OFFSET;
 }
 
-/** Send EscrowFinish for a timed token escrow. Anyone may finish it after FinishAfter. */
-export async function finishTokenEscrow({ network, wallet, owner, sequence }) {
+/** Send EscrowFinish for a token escrow. Add condition and fulfillment for a conditional escrow. */
+export async function finishTokenEscrow({ network, wallet, owner, sequence, condition, fulfillment }) {
   if (!isNetwork(network)) throw new Error(`Unknown network: ${network}`);
   const client = new Client(NETWORK_MAP[network].wss);
   await client.connect();
   try {
-    const prepared = await client.autofill({
+    const tx = {
       TransactionType: 'EscrowFinish',
       Account: wallet.address,
       Owner: owner,
       OfferSequence: Number(sequence),
-    });
+    };
+    if (condition && fulfillment) {
+      tx.Condition = condition;
+      tx.Fulfillment = fulfillment;
+    }
+    const prepared = await client.autofill(tx);
     const signed = wallet.sign(prepared);
     const response = await client.submitAndWait(signed.tx_blob);
     const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;

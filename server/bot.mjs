@@ -404,7 +404,9 @@ function rememberLaunchResume(userId, network, state) {
       escrowMeta: state.escrowMeta,
       ammCreateHash: state.ammCreateHash,
       sniper: state.sniper,
-      claimSeed: state.claimSeed ? encryptSecret(state.claimSeed) : null,
+      claimCondition: state.claimCondition ? encryptSecret(state.claimCondition) : null,
+      claimFulfillment: state.claimFulfillment ? encryptSecret(state.claimFulfillment) : null,
+      claimMeta: state.claimMeta ?? null,
       issuerSeed: encryptSecret(state.issuerSeed),
       poolSeed: encryptSecret(state.poolSeed),
     };
@@ -427,7 +429,9 @@ function recallLaunchResume(userId, network) {
       escrowMeta: r.escrowMeta,
       ammCreateHash: r.ammCreateHash,
       sniper: r.sniper,
-      claimSeed: r.claimSeed ? decryptSecret(r.claimSeed) : null,
+      claimCondition: r.claimCondition ? decryptSecret(r.claimCondition) : null,
+      claimFulfillment: r.claimFulfillment ? decryptSecret(r.claimFulfillment) : null,
+      claimMeta: r.claimMeta ?? null,
       issuerSeed: decryptSecret(r.issuerSeed),
       poolSeed: decryptSecret(r.poolSeed),
     };
@@ -605,7 +609,7 @@ async function sendHelp(chatId, userId, network) {
     'It is paid on top of the pool liquidity. Example: 10 XRP pool → 1 XRP fee.\n\n' +
     '<b>Dev tokens:</b> at launch, choose Claim, Escrow, or Claim later. Claim sends the dev tokens to your wallet at launch. ' +
     'Escrow locks the dev tokens until a release time; the tokens then go to your wallet. ' +
-    'Claim later keeps the dev tokens in a claim account. Open My tokens to send them to your wallet at any time.\n\n' +
+    'Claim later locks the dev tokens on-chain with a secret key. They do not show in holder lists until you claim them. Open My tokens to claim them to your wallet at any time.\n\n' +
     '<b>Trading:</b> paste a token issuer address to see your position. Buy or sell against the token XRP pool. ' +
     'The bot sets the buy and sell slippage for each token.\n\n' +
     `<b>Developer earnings:</b> the developer earns <b>${DEV_TRADE_FEE_PERCENT}%</b> of every trade on their token made in this bot. ` +
@@ -1039,11 +1043,9 @@ const STEP_LABELS = {
   issuerDomain: 'Set issuer domain',
   poolTrust: 'Open pool trust line',
   devTrust: 'Open your dev trust line',
-  claimFund: 'Create claim account',
-  claimTrust: 'Open claim trust line',
   issuePool: 'Issue pool supply',
   issueDev: 'Send dev tokens to your wallet',
-  issuerLock: 'Allow token escrow (issuer)',
+  issuerLock: 'Allow token locks (issuer)',
   devEscrow: 'Lock dev tokens in escrow',
   snipeTrust: 'Open sniper trust line',
   ammCreate: 'Create XRP / token AMM pool',
@@ -1063,23 +1065,23 @@ function devModeOf(launch) {
 
 function stepLabel(id, devMode = 'claim') {
   if (devMode === 'escrow' && id === 'issueDev') return 'Send dev tokens to escrow';
-  if (devMode === 'later' && id === 'issueDev') return 'Send dev tokens to claim account';
+  if (devMode === 'later' && id === 'issueDev') return 'Send dev tokens to your wallet';
+  if (devMode === 'later' && id === 'devEscrow') return 'Lock dev tokens until claim';
   return STEP_LABELS[id];
 }
 
 function launchStepIds(network, devPercent, devMode = 'claim') {
   const escrow = devMode === 'escrow';
-  const later = devMode === 'later';
+  const later = devMode === 'later' && devPercent > 0;
+  const lock = escrow || later;
   const ids = ['fundIssuer', 'fundPool', 'feePayment', 'issuerRipple'];
-  if (escrow) ids.push('issuerLock');
+  if (lock) ids.push('issuerLock');
   if (LAUNCH_DOMAIN) ids.push('issuerDomain');
-  if (devPercent > 0 && later) ids.push('claimFund');
   ids.push('poolTrust');
-  if (devPercent > 0 && later) ids.push('claimTrust');
-  else if (devPercent > 0) ids.push('devTrust');
+  if (devPercent > 0) ids.push('devTrust');
   ids.push('issuePool');
   if (devPercent > 0) ids.push('issueDev');
-  if (escrow) ids.push('devEscrow');
+  if (lock) ids.push('devEscrow');
   if (isSniperEnabled(network)) ids.push('snipeTrust', 'ammCreate', 'snipe');
   else ids.push('ammCreate');
   ids.push('lockIssuerKey', 'lockIssuerMaster', 'lockPoolKey', 'lockPoolMaster');
@@ -1234,7 +1236,7 @@ async function promptEscrow(chatId, userId, session) {
       `Dev tokens: <b>${fmtToken(dev.toString())} ${esc(launch.ticker)}</b>\n\n` +
       '<b>Claim to wallet:</b> the tokens go to your wallet at launch.\n' +
       '<b>Escrow:</b> the tokens go to escrow at launch. They stay locked there and go to your wallet at the release time.\n' +
-      '<b>Claim later:</b> the tokens stay in a claim account. Open My tokens when you want to send them to your wallet.',
+      '<b>Claim later:</b> the tokens stay locked on-chain and hidden from holder lists. Open My tokens to claim them to your wallet at any time.',
     [
       [btn('Claim to wallet', 'flow:escrow:claim'), btn('Escrow', 'flow:escrow:escrow')],
       [btn('Claim later', 'flow:escrow:later')],
@@ -1609,7 +1611,7 @@ async function sendConfirm(chatId, userId, network, launch) {
       devMode === 'escrow'
         ? `escrow until <b>${fmtUnix(Math.floor(Date.parse(launch.escrowFinishAfter) / 1000))}</b>, then to your wallet`
         : devMode === 'later'
-          ? 'claim later in My tokens'
+          ? 'locked on-chain until you claim in My tokens'
           : 'claim to your wallet at launch'
     }`,
     `Pool supply: ${fmtToken(pool.toString())} ${esc(launch.ticker)}`,
@@ -1749,7 +1751,9 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
           ? {
               issuerSeed: resumeState.issuerSeed,
               poolSeed: resumeState.poolSeed,
-              claimSeed: resumeState.claimSeed,
+              claimCondition: resumeState.claimCondition,
+              claimFulfillment: resumeState.claimFulfillment,
+              claimMeta: resumeState.claimMeta,
               completedSteps: resumeState.completedSteps,
               txs: resumeState.txs,
               escrowMeta: resumeState.escrowMeta,
@@ -1851,13 +1855,16 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
         network,
         tokenId: token.id,
         telegramUserId: String(userId),
-        owner: walletRow.address,
-        claimAddress: result.claim.address,
-        encryptedSeed: encryptSecret(result.claim.seed),
+        owner: result.claim.owner,
         issuer: result.claim.issuer,
         currencyCode: result.claim.currencyCode,
         ticker: token.ticker,
         amount: result.claim.amount,
+        escrowSequence: result.claim.sequence,
+        condition: result.claim.condition,
+        encryptedFulfillment: encryptSecret(result.claim.fulfillment),
+        cancelAfter: result.claim.cancelAfter,
+        createTxHash: result.claim.txHash,
         status: 'pending',
         createdAt: now,
         updatedAt: now,
@@ -1870,7 +1877,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
     const escrowLine = result.escrow
       ? `Dev escrow: <b>${fmtToken(result.escrow.amount)} ${esc(token.ticker)}</b> locked until ${fmtUnix(result.escrow.finishAfterUnix)}\n`
       : result.claim
-        ? `Dev tokens saved for later: <b>${fmtToken(result.claim.amount)} ${esc(token.ticker)}</b> — open My tokens to claim them to your wallet\n`
+        ? `Dev tokens locked for later: <b>${fmtToken(result.claim.amount)} ${esc(token.ticker)}</b> — hidden from holder lists. Open My tokens to claim them to your wallet\n`
         : token.devPercent > 0
           ? `Dev tokens claimed: <b>${fmtToken(result.devTokens)} ${esc(token.ticker)}</b> sent to your wallet\n`
           : '';
@@ -1898,7 +1905,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
     await sendMessage(chatId, successText, keyboard);
 
     // Post the new token to the listing group. A failed post never stops the launch.
-    void postTokenListing(token, { escrowLockedTokens: Number(result.escrow?.amount ?? 0) }).catch(async (error) => {
+    void postTokenListing(token, { escrowLockedTokens: Number(result.escrow?.amount ?? result.claim?.amount ?? 0) }).catch(async (error) => {
       console.error('[bot] channel listing failed:', error?.message ?? error);
       try {
         await sendMessage(
@@ -2959,7 +2966,7 @@ async function submitWalletTx(client, wallet, tx) {
   return response.result?.hash ?? signed.hash;
 }
 
-/** Send the saved dev tokens from the claim account to the creator wallet. */
+/** Release the dev tokens from the claim-later escrow into the creator wallet. */
 async function claimDevAllocation(chatId, userId, claimId) {
   const claim = getDevClaim(claimId);
   if (!claim || String(claim.telegram_user_id) !== String(userId)) {
@@ -2985,17 +2992,15 @@ async function claimDevAllocation(chatId, userId, claimId) {
     await promptUnlock(chatId, userId, claimNetwork, { then: 'devclaim', claimId });
     return;
   }
-  let claimWallet;
+  let fulfillment;
   try {
-    claimWallet = Wallet.fromSeed(decryptSecret(claim.encrypted_seed));
+    fulfillment = decryptSecret(claim.encrypted_fulfillment);
   } catch {
     await sendMessage(chatId, 'The claim key could not be read from the server.', [[btn('Main menu', 'menu:home')]]);
     return;
   }
-  if (claimWallet.address !== claim.claim_address) {
-    await sendMessage(chatId, 'The stored claim key does not match the claim account.', [
-      [btn('Main menu', 'menu:home')],
-    ]);
+  if (!fulfillment || !claim.escrow_condition || !claim.escrow_sequence) {
+    await sendMessage(chatId, 'The claim data is incomplete. Contact support.', [[btn('Main menu', 'menu:home')]]);
     return;
   }
   const label = NETWORK_MAP[claimNetwork]?.label ?? claimNetwork;
@@ -3026,18 +3031,19 @@ async function claimDevAllocation(chatId, userId, claimId) {
         );
         return;
       }
-    }
-    await client.connect();
-    if (!hasLine) {
+      await client.connect();
       await submitWalletTx(client, wallet, {
         TransactionType: 'TrustSet',
         LimitAmount: { currency: claim.currency_code, issuer: claim.issuer, value: claim.amount },
       });
     }
-    const hash = await submitWalletTx(client, claimWallet, {
-      TransactionType: 'Payment',
-      Destination: claim.owner,
-      Amount: { currency: claim.currency_code, issuer: claim.issuer, value: claim.amount },
+    const hash = await finishTokenEscrow({
+      network: claimNetwork,
+      wallet,
+      owner: claim.owner,
+      sequence: claim.escrow_sequence,
+      condition: claim.escrow_condition,
+      fulfillment,
     });
     updateDevClaim(claim.id, { status: 'claimed', claimTxHash: hash, error: null }, new Date().toISOString());
     await sendMessage(
@@ -3665,7 +3671,10 @@ async function handleCallback(cb) {
     show('Issuer wallet', token.issuerSeedEnc);
     show('Pool wallet', token.poolSeedEnc);
     const claim = getDevClaimByTokenId(token.id);
-    if (claim?.encrypted_seed) show('Claim wallet', claim.encrypted_seed);
+    if (claim?.status === 'pending') {
+      lines.push('Dev allocation: locked on-chain until you claim it in My tokens.');
+      lines.push('');
+    }
     lines.push('Anyone with these keys controls those wallets. Keep them safe. Delete this message after you save them.');
     await sendMessage(chatId, lines.join('\n'), [[btn('Back', `edit:menu:${token.id}`), btn('Main menu', 'menu:home')]]);
     return;

@@ -128,6 +128,8 @@ async function tg(method, payload = {}) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        // Long polling waits 25 s for updates. Cut a hung request so the loop can retry.
+        signal: AbortSignal.timeout(method === 'getUpdates' ? 45_000 : 30_000),
       });
     } catch (error) {
       throw new Error(`Telegram API is unreachable: ${error.message}`);
@@ -1708,6 +1710,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
   if (callbackId) await answerCallback(callbackId, 'Launching…');
 
   const devMode = devModeOf(launch);
+  console.log(`[launch] start $${launch.ticker} on ${network} for user ${userId} (dev: ${devMode})${resumeState ? ' resume' : ''}`);
   const escrowEnabled = devMode === 'escrow';
   const stepIds = launchStepIds(network, launch.devPercent, devMode);
   const statuses = {};
@@ -1828,6 +1831,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
       updatedAt: now,
     };
     insertToken(token);
+    console.log(`[launch] done $${token.ticker} on ${network}: issuer ${token.issuer}`);
     syncTokenToRegistrySafe(token, `$${token.ticker}`);
     if (result.escrow) {
       insertDevEscrow({
@@ -1920,6 +1924,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
     });
   } catch (error) {
     const message = error?.message ?? 'The launch did not finish.';
+    console.error(`[launch] $${launch.ticker} on ${network} stopped: ${message}`);
     const txs = error instanceof ServerLaunchError ? error.txs : {};
     const txHashes = Object.entries(txs);
     const checkpoint = (error instanceof ServerLaunchError ? error.resumeCheckpoint : null) || liveCheckpoint;
@@ -3187,9 +3192,18 @@ async function handleCommand(chatId, userId, network, command, args) {
   }
 }
 
+function isBotPrompted(msg) {
+  const text = (msg.text ?? msg.caption ?? '').toLowerCase();
+  const username = (botInfo?.username ?? '').toLowerCase();
+  if (username && text.includes(`@${username}`)) return true;
+  return Boolean(botInfo?.id && msg.reply_to_message?.from?.id === botInfo.id);
+}
+
 async function handleMessage(msg) {
-  if (!msg.chat || msg.chat.type !== 'private' || !msg.from) {
-    if (msg.chat) await sendMessage(msg.chat.id, 'Use this bot in a private chat.');
+  if (!msg.chat || !msg.from) return;
+  if (msg.chat.type !== 'private') {
+    // In groups and channels, stay quiet unless someone mentions or replies to the bot.
+    if (isBotPrompted(msg)) await sendMessage(msg.chat.id, 'Use this bot in a private chat.');
     return;
   }
   const chatId = msg.chat.id;

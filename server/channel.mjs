@@ -136,15 +136,30 @@ export async function postTokenListing(token, { escrowLockedTokens = 0 } = {}) {
     }
   };
 
+  const sendWithRetry = async (method, payload) => {
+    const permanent = /chat not found|not enough rights|need administrator rights|CHAT_WRITE_FORBIDDEN|bot was blocked|bot was kicked|unauthorized/i;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await send(method, payload);
+      } catch (error) {
+        if (attempt >= 3 || permanent.test(String(error.description ?? error.message ?? ''))) {
+          console.error(`[listing] ${method} failed after ${attempt} attempt(s):`, error.message);
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      }
+    }
+  };
+
   if (asset?.telegram_file_id) {
-    await send('sendPhoto', {
+    await sendWithRetry('sendPhoto', {
       chat_id: chat,
       photo: asset.telegram_file_id,
       caption: text,
       parse_mode: 'HTML',
     });
   } else {
-    await send('sendMessage', {
+    await sendWithRetry('sendMessage', {
       chat_id: chat,
       text,
       parse_mode: 'HTML',

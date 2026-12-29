@@ -402,13 +402,20 @@ button {
 .brand-mark {
   width: 34px;
   height: 34px;
-  display: grid;
-  place-items: center;
+  display: block;
+  flex-shrink: 0;
   border-radius: 11px;
-  background: linear-gradient(145deg, rgba(255, 90, 31, 0.24), rgba(255, 90, 31, 0.06));
-  border: 1px solid rgba(255, 90, 31, 0.35);
-  color: var(--ember-bright);
-  box-shadow: inset 0 0 14px rgba(255, 90, 31, 0.16);
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(255, 122, 61, 0.4);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.brand-emblem {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .brand-word {
@@ -1621,6 +1628,14 @@ a.token-card:hover .token-card-link {
   border: 1px solid rgba(255, 90, 31, 0.22);
   background: rgba(255, 90, 31, 0.1);
   color: var(--ember-bright);
+}
+
+.empty-state .empty-icon-brand {
+  overflow: hidden;
+  padding: 0;
+  background: #000;
+  border-color: rgba(255, 122, 61, 0.38);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
 }
 
 .empty-state h3 {

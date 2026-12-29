@@ -61,3 +61,47 @@ export function decryptSecret(payload) {
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
+
+/* ---------- User password lock ---------- */
+
+function passwordKey(password, salt) {
+  return crypto.scryptSync(String(password), salt, 32, {
+    N: 32768,
+    r: 8,
+    p: 1,
+    maxmem: 64 * 1024 * 1024,
+  });
+}
+
+/** Encrypt a wallet secret with a key derived from the user's password. The password is never stored. */
+export function encryptWithPassword(plain, password) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', passwordKey(password, salt), iv);
+  const ciphertext = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [
+    'p1',
+    salt.toString('base64url'),
+    iv.toString('base64url'),
+    tag.toString('base64url'),
+    ciphertext.toString('base64url'),
+  ].join('.');
+}
+
+/** Decrypt a password-locked secret. A wrong password fails the authentication check. */
+export function decryptWithPassword(payload, password) {
+  const parts = String(payload ?? '').split('.');
+  if (parts.length !== 5 || parts[0] !== 'p1') throw new Error('Password lock has an unknown format.');
+  const salt = Buffer.from(parts[1], 'base64url');
+  const iv = Buffer.from(parts[2], 'base64url');
+  const tag = Buffer.from(parts[3], 'base64url');
+  const ciphertext = Buffer.from(parts[4], 'base64url');
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', passwordKey(password, salt), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    throw new Error('Wrong password.');
+  }
+}

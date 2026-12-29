@@ -117,6 +117,11 @@ export function buildLaunchSteps({
       label: 'Enable DefaultRipple',
       detail: 'Let the token move freely between holders.',
     },
+    {
+      id: 'issuerLock',
+      label: 'Allow token locks',
+      detail: 'Let holders lock this token in escrow.',
+    },
     ...(domain
       ? [
           {
@@ -415,6 +420,13 @@ export async function executeLaunch(
       submitLocalTx(client, issuerWallet, {
         TransactionType: 'AccountSet',
         SetFlag: 8, // asfDefaultRipple
+      }),
+    );
+
+    await run('issuerLock', () =>
+      submitLocalTx(client, issuerWallet, {
+        TransactionType: 'AccountSet',
+        SetFlag: 17, // asfAllowTrustLineLocking
       }),
     );
 

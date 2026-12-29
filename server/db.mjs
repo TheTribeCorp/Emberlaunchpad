@@ -96,6 +96,7 @@ db.exec(`
     network TEXT NOT NULL,
     address TEXT NOT NULL,
     encrypted_seed TEXT NOT NULL,
+    protected_seed TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     PRIMARY KEY (telegram_user_id, network)
   );
@@ -169,6 +170,7 @@ db.exec(`
     amount TEXT NOT NULL,
     finish_after INTEGER NOT NULL,
     cancel_after INTEGER NOT NULL,
+    begin_at INTEGER NOT NULL DEFAULT 0,
     sequence INTEGER NOT NULL,
     create_tx_hash TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
@@ -248,6 +250,8 @@ ensureColumn('tokens', 'issuer_seed_enc', 'TEXT');
 ensureColumn('tokens', 'pool_seed_enc', 'TEXT');
 ensureColumn('assets', 'telegram_file_id', 'TEXT');
 ensureColumn('dev_escrows', 'notified_at', 'TEXT');
+ensureColumn('dev_escrows', 'begin_at', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('bot_wallets', 'protected_seed', "TEXT NOT NULL DEFAULT ''");
 
 // Older databases had one global sniper wallet per network, with no owner.
 if (!db.prepare('PRAGMA table_info(sniper_wallets)').all().some((column) => column.name === 'telegram_user_id')) {
@@ -474,22 +478,33 @@ export function getBotWalletByAddress(address) {
   return db.prepare('SELECT * FROM bot_wallets WHERE address = ?').get(address);
 }
 
-export function insertBotWallet({ telegramUserId, network, address, encryptedSeed, createdAt }) {
+export function insertBotWallet({ telegramUserId, network, address, encryptedSeed, protectedSeed = '', createdAt }) {
   db.prepare(
-    'INSERT INTO bot_wallets (telegram_user_id, network, address, encrypted_seed, created_at) VALUES (?, ?, ?, ?, ?)',
-  ).run(String(telegramUserId), network, address, encryptedSeed, createdAt);
+    'INSERT INTO bot_wallets (telegram_user_id, network, address, encrypted_seed, protected_seed, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(String(telegramUserId), network, address, encryptedSeed, protectedSeed ?? '', createdAt);
   return getBotWallet(telegramUserId, network);
 }
 
-export function saveBotWallet({ telegramUserId, network, address, encryptedSeed, createdAt }) {
+export function saveBotWallet({ telegramUserId, network, address, encryptedSeed, protectedSeed = '', createdAt }) {
   const existing = getBotWallet(telegramUserId, network);
   if (existing) {
+    // A different wallet key makes the old password lock invalid.
     db.prepare(
-      'UPDATE bot_wallets SET address = ?, encrypted_seed = ?, created_at = ? WHERE telegram_user_id = ? AND network = ?',
-    ).run(address, encryptedSeed, createdAt, String(telegramUserId), network);
+      'UPDATE bot_wallets SET address = ?, encrypted_seed = ?, protected_seed = ?, created_at = ? WHERE telegram_user_id = ? AND network = ?',
+    ).run(address, encryptedSeed, protectedSeed ?? '', createdAt, String(telegramUserId), network);
   } else {
-    insertBotWallet({ telegramUserId, network, address, encryptedSeed, createdAt });
+    insertBotWallet({ telegramUserId, network, address, encryptedSeed, protectedSeed, createdAt });
   }
+  return getBotWallet(telegramUserId, network);
+}
+
+/** Save a wallet key encrypted with the user's password. The password itself is not stored. */
+export function saveBotWalletPassword(telegramUserId, network, protectedSeed) {
+  db.prepare('UPDATE bot_wallets SET protected_seed = ? WHERE telegram_user_id = ? AND network = ?').run(
+    protectedSeed ?? '',
+    String(telegramUserId),
+    network,
+  );
   return getBotWallet(telegramUserId, network);
 }
 
@@ -661,8 +676,8 @@ export function insertDevEscrow(escrow) {
   db.prepare(
     `INSERT INTO dev_escrows (
       id, network, token_id, telegram_user_id, owner, issuer, currency_code, ticker, amount,
-      finish_after, cancel_after, sequence, create_tx_hash, status, finish_tx_hash, error, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      finish_after, cancel_after, begin_at, sequence, create_tx_hash, status, finish_tx_hash, error, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     escrow.id,
     escrow.network,
@@ -675,6 +690,7 @@ export function insertDevEscrow(escrow) {
     escrow.amount,
     Number(escrow.finishAfter),
     Number(escrow.cancelAfter),
+    Number(escrow.beginAt ?? Math.floor(Date.now() / 1000)),
     Number(escrow.sequence),
     escrow.createTxHash ?? null,
     escrow.status ?? 'pending',
@@ -698,6 +714,14 @@ export function listDevEscrowsByUser(telegramUserId, network) {
     : db
         .prepare('SELECT * FROM dev_escrows WHERE telegram_user_id = ? ORDER BY created_at DESC LIMIT 50')
         .all(String(telegramUserId));
+}
+
+export function listEscrowsByOwner(owner, network) {
+  return network
+    ? db
+        .prepare('SELECT * FROM dev_escrows WHERE owner = ? AND network = ? ORDER BY created_at DESC LIMIT 100')
+        .all(owner, network)
+    : db.prepare('SELECT * FROM dev_escrows WHERE owner = ? ORDER BY created_at DESC LIMIT 100').all(owner);
 }
 
 export function listPendingDevEscrows() {

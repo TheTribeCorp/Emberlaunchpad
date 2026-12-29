@@ -11,7 +11,12 @@
  */
 import crypto from 'node:crypto';
 import { Client } from 'xrpl';
-import { NETWORK_MAP, isNetwork } from './config.mjs';
+import { LSF_ALLOW_TRUST_LINE_LOCKING, NETWORK_MAP, isNetwork } from './config.mjs';
+import { rpc } from './chain.mjs';
+
+// Message shown for old tokens whose issuer did not turn on Allow Trust Line Locking.
+export const TOKEN_ESCROW_FLAG_MESSAGE =
+  'This token cannot be escrowed. Its issuer did not turn on Allow Trust Line Locking.';
 
 // Seconds between the Unix epoch (1970) and the Ripple epoch (2000-01-01).
 export const RIPPLE_EPOCH_OFFSET = 946_684_800;
@@ -49,6 +54,77 @@ export function unixToRipple(unixSeconds) {
 
 export function rippleToUnix(rippleSeconds) {
   return Number(rippleSeconds) + RIPPLE_EPOCH_OFFSET;
+}
+
+/** True when the token issuer allows its trust line tokens in escrow. Defaults to true if the lookup fails. */
+export async function issuerAllowsTokenEscrow({ network, issuer }) {
+  try {
+    const info = await rpc(network, 'account_info', [{ account: issuer, ledger_index: 'validated' }]);
+    return (Number(info.account_data?.Flags ?? 0) & LSF_ALLOW_TRUST_LINE_LOCKING) !== 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Lock a user's tokens in a native XRPL token escrow until FinishAfter.
+ * The same wallet is the destination, so the tokens return to it at release.
+ */
+export async function createTokenEscrow({
+  network,
+  wallet,
+  destination,
+  issuer,
+  currencyCode,
+  amount,
+  finishAfterUnix,
+  cancelAfterUnix,
+}) {
+  if (!isNetwork(network)) throw new Error(`Unknown network: ${network}`);
+  const client = new Client(NETWORK_MAP[network].wss);
+  await client.connect();
+  try {
+    const tx = {
+      TransactionType: 'EscrowCreate',
+      Account: wallet.address,
+      Destination: destination ?? wallet.address,
+      Amount: {
+        currency: currencyCode,
+        issuer,
+        value: String(amount),
+      },
+      FinishAfter: unixToRipple(finishAfterUnix),
+      CancelAfter: unixToRipple(cancelAfterUnix),
+    };
+    const prepared = await client.autofill(tx);
+    if (prepared.Fee != null) prepared.Fee = String(Math.ceil(Number(prepared.Fee) * 2));
+    if (prepared.LastLedgerSequence != null) {
+      prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
+    }
+    const sequence = prepared.Sequence;
+    const signed = wallet.sign(prepared);
+    let response;
+    try {
+      response = await client.submitAndWait(signed.tx_blob, { failHard: true });
+    } catch (error) {
+      const detail = String(error?.message ?? error);
+      if (/tecNO_PERMISSION/.test(detail)) throw new Error(TOKEN_ESCROW_FLAG_MESSAGE);
+      throw new Error(`EscrowCreate failed: ${detail}`);
+    }
+    const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;
+    if (code === 'tecNO_PERMISSION') throw new Error(TOKEN_ESCROW_FLAG_MESSAGE);
+    if (code !== 'tesSUCCESS') {
+      const detail = response.result?.engine_result_message ?? '';
+      throw new Error(`EscrowCreate failed with ${code ?? 'an unknown error'}${detail ? `: ${detail}` : ''}.`);
+    }
+    return { hash: response.result?.hash ?? signed.hash, sequence };
+  } finally {
+    try {
+      await client.disconnect();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /** Send EscrowFinish for a token escrow. Add condition and fulfillment for a conditional escrow. */

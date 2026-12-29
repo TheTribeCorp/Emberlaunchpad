@@ -19,6 +19,7 @@ export type TxStepId =
   | 'fundPool'
   | 'feePayment'
   | 'issuerRipple'
+  | 'issuerLock'
   | 'issuerDomain'
   | 'poolTrust'
   | 'devTrust'
@@ -102,7 +103,7 @@ export interface AuthSession {
   token: string;
   address: string;
   network: NetworkKey;
-  purpose: 'launch' | 'edit';
+  purpose: 'launch' | 'edit' | 'escrow';
   expiresAt: number;
 }
 

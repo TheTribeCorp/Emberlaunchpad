@@ -50,6 +50,7 @@ import {
   insertDevClaim,
   insertDevEscrow,
   saveBotWallet,
+  saveBotWalletPassword,
   insertFundRequest,
   insertToken,
   saveExternalTokenAlias,
@@ -81,9 +82,15 @@ import {
   sellToken,
   tokenPosition,
 } from './trade.mjs';
-import { finishTokenEscrow } from './escrow.mjs';
+import {
+  ESCROW_CANCEL_WINDOW_SECONDS,
+  TOKEN_ESCROW_FLAG_MESSAGE,
+  createTokenEscrow,
+  finishTokenEscrow,
+  issuerAllowsTokenEscrow,
+} from './escrow.mjs';
 import { listingChatId, postTokenListing } from './channel.mjs';
-import { decryptSecret, encryptSecret } from './vault.mjs';
+import { decryptSecret, decryptWithPassword, encryptSecret, encryptWithPassword } from './vault.mjs';
 import { getAccountBalanceDrops, rpc, verifyFeePaymentOnChain, verifyLaunchOnChain } from './chain.mjs';
 import {
   DEFAULT_TRADING_FEE,
@@ -496,6 +503,10 @@ function walletFromRow(row) {
   return secret ? walletFromSecretValue(secret) : null;
 }
 
+function hasPassword(row) {
+  return Boolean(row?.protected_seed && String(row.protected_seed).trim());
+}
+
 function walletBackup(row) {
   const secret = secretForRow(row);
   if (!secret) return null;
@@ -602,7 +613,7 @@ async function sendHelp(chatId, userId, network) {
     '/mytokens — view and edit your tokens\n' +
     '/trade — paste a token address, check your position, buy or sell\n' +
     '/earnings — XRP you earned as a developer from trades\n' +
-    '/escrow — view your dev token escrows\n' +
+    '/escrow — view, create and claim token escrows\n' +
     '/fees — fee rule and fees earned\n' +
     '/sniper — your sniper wallet, buy amount and keys\n' +
     '/network — switch Mainnet, Testnet or Devnet\n' +
@@ -621,6 +632,8 @@ async function sendHelp(chatId, userId, network) {
     '<b>Wallet keys:</b> the bot does not save your key on the server. It shows your 12-word phrase and private key once, when it creates the wallet. ' +
     'Save them yourself. The bot keeps the key in memory only while you use it, and removes it on /lock or after 30 minutes without use. ' +
     'After a restart it asks for the key again before launch or trade.\n\n' +
+    '<b>Escrow:</b> open Escrows to lock any token from your bot wallet until an end date, then claim it back. You can also escrow dev tokens at launch.\n\n' +
+    '<b>Password:</b> open My wallet and tap Set password. Then use the password for launch, trade and escrow instead of your 12-word phrase. Send /lock to lock the key in memory.\n\n' +
     '<b>Locks:</b> the issuer and LP accounts are blackholed at launch. The pool can never be withdrawn.\n\n' +
     '<b>Community</b>\n' +
     'X: https://x.com/emberlaunchbot\n' +
@@ -685,7 +698,10 @@ async function sendWallet(chatId, userId, network, { created = false } = {}) {
     `Network: <b>${netInfo.label}</b>\n` +
     `Address:\n<code>${row.address}</code>\n\n` +
     `Balance: ${balanceLine}\n\n` +
-    'The bot does not store your key on the server. ' +
+    (hasPassword(row)
+      ? 'Your key is locked with your password. Enter the password to use the wallet after it is locked. ' +
+        'The bot does not store your password.\n\n'
+      : 'The bot does not store your key on the server. Set a password to use it for launch, trade and escrow.\n\n') +
     'Fund it from any external XRP wallet with the button below.';
   if (isNew && backup) {
     text += keysBlock(backup);
@@ -697,12 +713,15 @@ async function sendWallet(chatId, userId, network, { created = false } = {}) {
   } else if (!backup) {
     text +=
       '\n\nThe bot does not have your key in memory now. ' +
-      'It will ask for your 12-word phrase or private key before launch or trade.';
+      (hasPassword(row)
+        ? 'It will ask for your password before launch, trade or escrow.'
+        : 'It will ask for your 12-word phrase or private key before launch, trade or escrow.');
   } else {
     text += '\n\nYour key is in memory only. Send /lock to remove it.';
   }
   const keyboard = [];
   keyboard.push([btn('Show keys', 'wallet:keys'), btn('Lock keys', 'wallet:lock')]);
+  keyboard.push([btn(hasPassword(row) ? 'Change password' : 'Set password', 'wallet:password')]);
   if (hasStoredKey(row)) keyboard.push([btn('Remove key from server', 'wallet:removekey')]);
   keyboard.push([btn('Fund wallet', 'menu:fund'), btn('Refresh balance', 'wallet:refresh')]);
   keyboard.push([btn('Import wallet', 'wallet:import'), btn('Launch token', 'menu:launch')]);
@@ -748,14 +767,20 @@ async function sendWalletKeys(chatId, userId, network) {
 async function promptUnlock(chatId, userId, network, pending) {
   const row = getBotWallet(userId, network);
   saveSession(userId, { state: 'unlock', network, unlock: pending });
+  const usesPassword = hasPassword(row);
   await sendMessage(
     chatId,
     '<b>Unlock your wallet</b>\n\n' +
       `Wallet: <code>${row?.address ?? '—'}</code>\n\n` +
-      'Send your 12-word phrase or private key.\n' +
-      'The bot keeps the key in memory only. It does not save it on disk or in the database.\n' +
+      (usesPassword
+        ? 'Send your wallet password.\n' +
+          'The bot does not store your password. It only uses it to unlock the key for this action.\n'
+        : 'Send your 12-word phrase or private key.\n' +
+          'The bot keeps the key in memory only. It does not save it on disk or in the database.\n') +
       'The key stays in memory for 30 minutes after the last use. Send /lock to remove it.\n\n' +
-      'After you send it, delete the message with your key from this chat.',
+      (usesPassword
+        ? 'If you forgot your password, send your 12-word phrase or private key instead. Send /cancel to stop.'
+        : 'After you send it, delete the message with your key from this chat.'),
     [[btn('Cancel', 'flow:cancel')]],
   );
 }
@@ -768,25 +793,42 @@ async function handleUnlockText(chatId, userId, network, session, text, msg) {
     await sendWallet(chatId, userId, network, { created: true });
     return;
   }
-  let imported;
-  try {
-    imported = await walletFromSecretInput(text);
-  } catch (error) {
-    await sendMessage(chatId, `${esc(error.message || 'That key is not valid.')} Send your 12-word phrase or private key, or send /cancel.`, [
-      [btn('Cancel', 'flow:cancel')],
-    ]);
-    return;
+  let secret = null;
+  if (hasPassword(row)) {
+    try {
+      const unlocked = decryptWithPassword(row.protected_seed, text);
+      const unlockedWallet = walletFromSecretValue(unlocked);
+      if (unlockedWallet.classicAddress === row.address) secret = unlocked;
+    } catch {
+      /* try the phrase or private key next */
+    }
   }
-  if (imported.wallet.classicAddress !== row.address) {
-    await sendMessage(
-      chatId,
-      `That key is for <code>${esc(imported.wallet.classicAddress)}</code>, not your wallet <code>${esc(row.address)}</code>. ` +
-        'Send the key for your wallet, or send /cancel.',
-      [[btn('Cancel', 'flow:cancel')]],
-    );
-    return;
+  if (!secret) {
+    let imported;
+    try {
+      imported = await walletFromSecretInput(text);
+    } catch (error) {
+      await sendMessage(
+        chatId,
+        hasPassword(row)
+          ? 'Wrong password. Send your password, or send your 12-word phrase or private key, or send /cancel.'
+          : `${esc(error.message || 'That key is not valid.')} Send your 12-word phrase or private key, or send /cancel.`,
+        [[btn('Cancel', 'flow:cancel')]],
+      );
+      return;
+    }
+    if (imported.wallet.classicAddress !== row.address) {
+      await sendMessage(
+        chatId,
+        `That ${hasPassword(row) ? 'password or key' : 'key'} does not match your wallet <code>${esc(row.address)}</code>. ` +
+          'Try again, or send /cancel.',
+        [[btn('Cancel', 'flow:cancel')]],
+      );
+      return;
+    }
+    secret = imported.secret;
   }
-  rememberKey(userId, network, imported.secret);
+  rememberKey(userId, network, secret);
   if (msg?.message_id) {
     void tg('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => {});
   }
@@ -828,7 +870,151 @@ async function handleUnlockText(chatId, userId, network, session, text, msg) {
     await claimDevAllocation(chatId, userId, pending.claimId);
     return;
   }
+  if (pending.then === 'newescrow' && pending.escrow) {
+    saveSession(userId, { state: 'escrow', network, escrow: pending.escrow });
+    await executeNewEscrow(chatId, userId, network);
+    return;
+  }
+  if (pending.then === 'setpassword') {
+    await promptNewPassword(chatId, userId, network);
+    return;
+  }
   await sendMainMenu(chatId, userId, network);
+}
+
+/* ---------- Wallet password ---------- */
+
+// Temporary new passwords stay in RAM only until the user confirms them.
+const passwordAttempts = new Map();
+
+function passwordSlot(userId, network) {
+  return `${userId}:${network}`;
+}
+
+async function startPasswordSetup(chatId, userId, network) {
+  const row = getBotWallet(userId, network);
+  if (!row) {
+    await sendWallet(chatId, userId, network, { created: true });
+    return;
+  }
+  if (hasPassword(row)) {
+    saveSession(userId, { state: 'password', network, password: { stage: 'current' } });
+    await sendMessage(
+      chatId,
+      '<b>Change wallet password</b>\n\n' +
+        'Send your current password first.\n' +
+        'If you forgot it, send /cancel and import your 12-word phrase or private key again.',
+      [[btn('Cancel', 'wallet:cancel')]],
+    );
+    return;
+  }
+  if (!walletFromRow(row)) {
+    await promptUnlock(chatId, userId, network, { then: 'setpassword' });
+    return;
+  }
+  await promptNewPassword(chatId, userId, network);
+}
+
+async function promptNewPassword(chatId, userId, network) {
+  passwordAttempts.delete(passwordSlot(userId, network));
+  saveSession(userId, { state: 'password', network, password: { stage: 'new' } });
+  await sendMessage(
+    chatId,
+    '<b>Set wallet password</b>\n\n' +
+      'Send a password with 8 to 64 characters.\n' +
+      'Use it for launch, trade, escrow and other wallet actions.\n\n' +
+      'The bot does not store your password. It stores your wallet key locked with your password.\n' +
+      'Keep your 12-word phrase safe too. If you forget the password, import the phrase again.',
+    [[btn('Cancel', 'wallet:cancel')]],
+  );
+}
+
+async function handlePasswordText(chatId, userId, network, session, text, msg) {
+  const stage = session.password?.stage ?? 'new';
+  const row = getBotWallet(userId, network);
+  if (!row) {
+    resetSession(userId, network);
+    await sendWallet(chatId, userId, network, { created: true });
+    return;
+  }
+  if (msg?.message_id) {
+    void tg('deleteMessage', { chat_id: chatId, message_id: msg.message_id }).catch(() => {});
+  }
+  if (stage === 'current') {
+    let secret = null;
+    try {
+      const unlocked = decryptWithPassword(row.protected_seed, text);
+      const wallet = walletFromSecretValue(unlocked);
+      if (wallet.classicAddress === row.address) secret = unlocked;
+    } catch {
+      /* wrong password */
+    }
+    if (!secret) {
+      await sendMessage(chatId, 'That password is not correct. Send your current password, or send /cancel.', [
+        [btn('Cancel', 'wallet:cancel')],
+      ]);
+      return;
+    }
+    rememberKey(userId, network, secret);
+    await promptNewPassword(chatId, userId, network);
+    return;
+  }
+  if (stage === 'new') {
+    if (text.length < 8 || text.length > 64) {
+      await sendMessage(chatId, 'Password must be 8 to 64 characters. Send another password, or send /cancel.', [
+        [btn('Cancel', 'wallet:cancel')],
+      ]);
+      return;
+    }
+    passwordAttempts.set(passwordSlot(userId, network), { password: text, at: Date.now() });
+    session.password.stage = 'confirm';
+    saveSession(userId, session);
+    await sendMessage(chatId, 'Send the same password again to confirm.', [
+      [btn('Cancel', 'wallet:cancel')],
+    ]);
+    return;
+  }
+  const pending = passwordAttempts.get(passwordSlot(userId, network));
+  if (!pending || Date.now() - pending.at > 15 * 60 * 1000) {
+    await promptNewPassword(chatId, userId, network);
+    return;
+  }
+  if (pending.password !== text) {
+    passwordAttempts.delete(passwordSlot(userId, network));
+    await sendMessage(chatId, 'The passwords do not match. Send a new password, or send /cancel.', [
+      [btn('Cancel', 'wallet:cancel')],
+    ]);
+    await promptNewPassword(chatId, userId, network);
+    return;
+  }
+  const secret = secretForRow(row);
+  if (!secret) {
+    passwordAttempts.delete(passwordSlot(userId, network));
+    resetSession(userId, network);
+    await sendMessage(chatId, 'The wallet key is not in memory now. Open My wallet and set the password again.', [
+      [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  try {
+    saveBotWalletPassword(userId, network, encryptWithPassword(secret, pending.password));
+  } catch (error) {
+    console.error('[bot] password save failed:', error?.message ?? error);
+    passwordAttempts.delete(passwordSlot(userId, network));
+    await sendMessage(chatId, 'Could not save the password lock. Try again.', [btn('Try again', 'wallet:password')]);
+    return;
+  }
+  passwordAttempts.delete(passwordSlot(userId, network));
+  rememberKey(userId, network, secret);
+  resetSession(userId, network);
+  await sendMessage(
+    chatId,
+    '<b>Password set</b>\n\n' +
+      'Use this password for launch, trade, escrow and wallet actions.\n' +
+      'The bot does not store your password. Send /lock to lock the key in memory.\n' +
+      'Keep your 12-word phrase safe. If you forget the password, import the phrase again.',
+    [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+  );
 }
 
 async function startWalletImport(chatId, userId, network, { force = false } = {}) {
@@ -1076,8 +1262,7 @@ function launchStepIds(network, devPercent, devMode = 'claim') {
   const escrow = devMode === 'escrow';
   const later = devMode === 'later' && devPercent > 0;
   const lock = escrow || later;
-  const ids = ['fundIssuer', 'fundPool', 'feePayment', 'issuerRipple'];
-  if (lock) ids.push('issuerLock');
+  const ids = ['fundIssuer', 'fundPool', 'feePayment', 'issuerRipple', 'issuerLock'];
   if (LAUNCH_DOMAIN) ids.push('issuerDomain');
   ids.push('poolTrust');
   if (devPercent > 0) ids.push('devTrust');
@@ -2283,7 +2468,7 @@ async function sendSniper(chatId, userId, network) {
     `Buy amount per launch: <b>${fmtXrp(status.buyXrp)} XRP</b>\n` +
     `Sniper wallet:\n<code>${status.address}</code>\n` +
     `Balance: ${balance}\n\n` +
-    'This is your personal sniper wallet. It buys every token you launch right after its pool opens, before the lock steps. ' +
+    'This is your personal sniper wallet. It buys every token you launch in the same transaction that opens the pool, so it is the first buy. ' +
     'Send XRP to this wallet so it can buy. ' +
     'Send /sniper &lt;amount&gt; to change your buy amount. Example: /sniper 2';
   await sendMessage(chatId, text, [
@@ -2815,25 +3000,349 @@ async function sendEarnings(chatId, userId, network) {
 
 /* ---------- Dev escrows ---------- */
 
+function fmtEscrowStart(row) {
+  if (row.begin_at) return fmtUnix(row.begin_at);
+  const ms = Date.parse(row.created_at ?? '');
+  return Number.isFinite(ms) ? fmtUnix(Math.floor(ms / 1000)) : '—';
+}
+
 async function sendEscrows(chatId, userId, network) {
   const rows = listDevEscrowsByUser(userId, network);
   if (!rows.length) {
     await sendMessage(
       chatId,
-      `No dev escrows on ${NETWORK_MAP[network].label} yet. You can add one when you launch a token.`,
-      [[btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')]],
+      `<b>Your escrows on ${NETWORK_MAP[network].label}</b>\n\n` +
+        'No escrows yet. Escrow any token in your bot wallet and claim it back when the escrow ends.',
+      [[btn('New escrow', 'escrow:new')], [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
     );
     return;
   }
-  const lines = [`<b>Your dev escrows on ${NETWORK_MAP[network].label}</b>`, ''];
-  for (const row of rows.slice(0, 10)) {
-    const status = row.status === 'pending' ? `locked until ${fmtUnix(row.finish_after)}` : String(row.status);
-    lines.push(`$${esc(row.ticker ?? '')} — ${fmtToken(row.amount)} tokens · ${esc(status)}`);
-    if (row.finish_tx_hash) lines.push(`Release tx: ${explorerTx(network, row.finish_tx_hash)}`);
+  const nowUnix = Math.floor(Date.now() / 1000);
+  const lines = [`<b>Your escrows on ${NETWORK_MAP[network].label}</b>`, ''];
+  const keyboard = [];
+  for (const row of rows.slice(0, 8)) {
+    const status =
+      row.status === 'pending'
+        ? nowUnix >= Number(row.finish_after)
+          ? 'ready to claim'
+          : `locked until ${fmtUnix(row.finish_after)}`
+        : String(row.status);
+    lines.push(
+      `$${esc(row.ticker ?? '')} — ${fmtToken(row.amount)} tokens\n` +
+        `Begin: ${fmtEscrowStart(row)} · End: ${fmtUnix(row.finish_after)} · ${esc(status)}`,
+    );
+    if (row.finish_tx_hash) lines.push(`Claim tx: ${explorerTx(network, row.finish_tx_hash)}`);
+    if (row.status === 'pending' && nowUnix >= Number(row.finish_after)) {
+      keyboard.push([btn(`Claim $${row.ticker ?? 'tokens'}`, `escrow:release:${row.id}`)]);
+    }
+    lines.push('');
   }
-  await sendMessage(chatId, lines.join('\n'), [
-    [btn('Refresh', 'menu:escrow'), btn('Main menu', 'menu:home')],
-  ]);
+  keyboard.unshift([btn('New escrow', 'escrow:new')]);
+  keyboard.push([btn('Refresh', 'menu:escrow'), btn('Main menu', 'menu:home')]);
+  await sendMessage(chatId, lines.join('\n'), keyboard);
+}
+
+async function startNewEscrow(chatId, userId, network) {
+  const wallet = getBotWallet(userId, network);
+  if (!wallet) {
+    await sendMessage(chatId, 'Create a wallet first. Then you can escrow tokens from it.', [
+      [btn('Create wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  let lines = [];
+  try {
+    const result = await rpc(network, 'account_lines', [
+      { account: wallet.address, ledger_index: 'validated' },
+    ]);
+    lines = (result.lines ?? []).filter((line) => Number(line.balance) > 0);
+  } catch (error) {
+    if (error.rpcCode !== 'actNotFound') {
+      await sendMessage(chatId, 'Could not read your tokens from the XRP Ledger right now. Try again.', [
+        [btn('Try again', 'escrow:new'), btn('Main menu', 'menu:home')],
+      ]);
+      return;
+    }
+  }
+  if (!lines.length) {
+    await sendMessage(chatId, 'You have no tokens in your bot wallet on this network. Buy or receive a token first.', [
+      [btn('Trade', 'menu:trade'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  const uniqueIssuers = [...new Set(lines.slice(0, 8).map((line) => line.account))];
+  const lockable = new Map(
+    await Promise.all(
+      uniqueIssuers.map(async (issuer) => [issuer, await issuerAllowsTokenEscrow({ network, issuer })]),
+    ),
+  );
+  const holdings = lines.slice(0, 8).map((line) => {
+    const token = getToken(network, line.account);
+    const match = token && token.currencyCode === line.currency ? token : null;
+    let ticker = line.currency;
+    if (match) ticker = match.ticker;
+    else if (/^[0-9A-Fa-f]{40}$/.test(line.currency)) {
+      const raw = Buffer.from(line.currency, 'hex').toString('utf8').replace(/\0+$/g, '');
+      if (/^[\x20-\x7e]+$/.test(raw)) ticker = raw.toUpperCase();
+    }
+    return {
+      issuer: line.account,
+      currencyCode: line.currency,
+      ticker,
+      balance: String(line.balance),
+      tokenId: match?.id ?? null,
+      lockable: lockable.get(line.account) !== false,
+    };
+  });
+  const lockableHoldings = holdings.filter((item) => item.lockable);
+  const oldHoldings = holdings.filter((item) => !item.lockable);
+  if (!lockableHoldings.length) {
+    await sendMessage(
+      chatId,
+      '<b>No token can use escrow yet</b>\n\n' +
+        'Your old tokens cannot use escrow. Their issuer did not turn on Allow Trust Line Locking. ' +
+        'Only new Ember tokens can use escrow.' +
+        (oldHoldings.length
+          ? `\n\nOld tokens: ${oldHoldings.map((item) => `$${esc(item.ticker)}`).join(', ')}`
+          : ''),
+      [[btn('Trade', 'menu:trade'), btn('Main menu', 'menu:home')]],
+    );
+    return;
+  }
+  saveSession(userId, { state: 'escrow', network, escrow: { stage: 'pick', holdings } });
+  const keyboard = holdings.flatMap((item, index) =>
+    item.lockable ? [[btn(`$${item.ticker} — ${fmtToken(item.balance)}`, `escrow:tok:${index}`)]] : [],
+  );
+  keyboard.push([btn('Cancel', 'escrow:cancel')]);
+  const oldNote = oldHoldings.length
+    ? '\n\n<b>Old tokens cannot use escrow:</b>\n' +
+      oldHoldings
+        .map((item) => `$${esc(item.ticker)} — issuer did not turn on Allow Trust Line Locking.`)
+        .join('\n')
+    : '';
+  await sendMessage(
+    chatId,
+    '<b>New escrow — choose a token</b>\n\n' +
+      `Wallet: <code>${wallet.address}</code>\n\n` +
+      'Choose a token from your wallet to lock in escrow. Only you can claim it back, and only after the end date.' +
+      oldNote,
+    keyboard,
+  );
+}
+
+async function promptEscrowAmount(chatId, userId, session, index) {
+  const escrow = session.escrow;
+  const item = escrow?.holdings?.[index];
+  if (!item) {
+    await sendEscrows(chatId, userId, session.network);
+    return;
+  }
+  if (!item.lockable) {
+    await sendMessage(chatId, `$${esc(item.ticker)}: ${esc(TOKEN_ESCROW_FLAG_MESSAGE)}`, [
+      [btn('Choose another token', 'escrow:new'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  escrow.selected = item;
+  escrow.stage = 'amount';
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    `<b>Escrow $${esc(item.ticker)}</b>\n\n` +
+      `Available: <b>${fmtToken(item.balance)} ${esc(item.ticker)}</b>\n\n` +
+      'Send the amount of tokens to lock in escrow.',
+    [[btn('All tokens', `escrow:all`)], [btn('Cancel', 'escrow:cancel')]],
+  );
+}
+
+async function promptEscrowEnd(chatId, userId, session) {
+  session.escrow.stage = 'end';
+  saveSession(userId, session);
+  const item = session.escrow.selected;
+  await sendMessage(
+    chatId,
+    `<b>Choose the escrow end date</b>\n\n` +
+      `Token: <b>${fmtToken(session.escrow.amount)} ${esc(item.ticker)}</b>\n` +
+      `Begin: <b>${fmtUnix(Math.floor(Date.now() / 1000))}</b> (now, when you sign)\n\n` +
+      'The tokens lock as soon as you sign. You can claim them back after the end date.\n' +
+      'Tap a time below, or choose a custom end time in UTC.',
+    [
+      [btn('1 day', 'escrow:end:1'), btn('7 days', 'escrow:end:7')],
+      [btn('30 days', 'escrow:end:30'), btn('Custom end', 'escrow:end:custom')],
+      [btn('Cancel', 'escrow:cancel')],
+    ],
+  );
+}
+
+async function confirmNewEscrow(chatId, userId, network, session) {
+  const escrow = session.escrow;
+  const item = escrow.selected;
+  escrow.stage = 'confirm';
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    '<b>Confirm escrow</b>\n\n' +
+      `Token: $${esc(item.ticker)}\n` +
+      `Amount: <b>${fmtToken(escrow.amount)}</b>\n` +
+      `Begin date: <b>${fmtUnix(Math.floor(Date.now() / 1000))}</b>\n` +
+      `End date: <b>${fmtUnix(Math.floor(Date.parse(escrow.finishAfter) / 1000))}</b>\n\n` +
+      'The tokens lock on-chain now. After the end date, open Escrows and tap Claim to return them to your wallet.',
+    [
+      [btn('Lock tokens in escrow', 'escrow:confirm')],
+      [btn('Cancel', 'escrow:cancel')],
+    ],
+  );
+}
+
+async function handleEscrowText(chatId, userId, network, session, text) {
+  const escrow = session.escrow ?? {};
+  const item = escrow.selected;
+  if (!item) {
+    await sendMessage(chatId, 'Send /escrow to start again.', [btn('Escrows', 'menu:escrow')]);
+    return;
+  }
+  if (escrow.stage === 'amount') {
+    const parsed = parseTokenAmount(text);
+    if (!parsed || parsed.value > Number(item.balance)) {
+      await sendMessage(
+        chatId,
+        `Send an amount from 0.000001 to ${fmtToken(item.balance)} ${esc(item.ticker)}.`,
+        [[btn('All tokens', 'escrow:all')], [btn('Cancel', 'escrow:cancel')]],
+      );
+      return;
+    }
+    escrow.amount = parsed.raw;
+    await promptEscrowEnd(chatId, userId, session);
+    return;
+  }
+  if (escrow.stage === 'endTime') {
+    let iso = parseReleaseTime(text);
+    if (!iso && /^\d{4}-\d{2}-\d{2}$/.test(String(text).trim())) {
+      iso = parseReleaseTime(`${String(text).trim()} 23:59`);
+    }
+    if (!iso) {
+      const example = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+      await sendMessage(
+        chatId,
+        'Send a future end date in UTC as <code>YYYY-MM-DD HH:MM</code> or <code>YYYY-MM-DD</code>.\n' +
+          `Example: <code>${example}</code>`,
+        [[btn('Cancel', 'escrow:cancel')]],
+      );
+      return;
+    }
+    escrow.finishAfter = iso;
+    await confirmNewEscrow(chatId, userId, network, session);
+    return;
+  }
+  if (escrow.stage === 'confirm') {
+    await sendMessage(chatId, 'Use the confirm button, or tap Cancel.', [
+      [btn('Lock tokens in escrow', 'escrow:confirm')],
+      [btn('Cancel', 'escrow:cancel')],
+    ]);
+    return;
+  }
+  await sendEscrows(chatId, userId, network);
+}
+
+async function applyEscrowEnd(chatId, userId, network, session, value) {
+  if (value === 'custom') {
+    session.escrow.stage = 'endTime';
+    saveSession(userId, session);
+    const example = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+    await sendMessage(
+      chatId,
+      'Send the escrow <b>end date</b> in UTC. Use <code>YYYY-MM-DD HH:MM</code> or <code>YYYY-MM-DD</code>.\n' +
+        `Example: <code>${example}</code>`,
+      [[btn('Cancel', 'escrow:cancel')]],
+    );
+    return;
+  }
+  const days = Number(value);
+  if (!Number.isInteger(days) || days < 1 || days > 3650) {
+    await sendMessage(chatId, 'Choose an end date with the buttons, or send /cancel.', [
+      [btn('Cancel', 'escrow:cancel')],
+    ]);
+    return;
+  }
+  session.escrow.finishAfter = new Date(Date.now() + days * 86400 * 1000).toISOString();
+  await confirmNewEscrow(chatId, userId, network, session);
+}
+
+async function executeNewEscrow(chatId, userId, network, callbackId = null) {
+  const session = loadSession(userId);
+  const escrow = session.escrow;
+  if (session.state !== 'escrow' || escrow?.stage !== 'confirm' || !escrow.selected || !escrow.finishAfter) {
+    if (callbackId) await answerCallback(callbackId, 'This escrow is no longer active. Start again.', true);
+    else await sendMessage(chatId, 'This escrow is no longer active. Send /escrow to start again.', [[btn('Escrows', 'menu:escrow')]]);
+    return;
+  }
+  const walletRow = getBotWallet(userId, network);
+  if (!walletRow) {
+    resetSession(userId, network);
+    await sendMessage(chatId, 'Create a wallet first.', [[btn('Create wallet', 'menu:wallet')]]);
+    return;
+  }
+  const wallet = walletFromRow(walletRow);
+  if (!wallet) {
+    if (callbackId) await answerCallback(callbackId, 'Unlock your wallet first.');
+    await promptUnlock(chatId, userId, network, { then: 'newescrow', escrow });
+    return;
+  }
+  if (callbackId) await answerCallback(callbackId, 'Locking tokens…');
+  const item = escrow.selected;
+  const beginUnix = Math.floor(Date.now() / 1000);
+  const finishUnix = Math.floor(Date.parse(escrow.finishAfter) / 1000);
+  const cancelUnix = finishUnix + ESCROW_CANCEL_WINDOW_SECONDS;
+  try {
+    const sent = await createTokenEscrow({
+      network,
+      wallet,
+      destination: wallet.address,
+      issuer: item.issuer,
+      currencyCode: item.currencyCode,
+      amount: escrow.amount,
+      finishAfterUnix: finishUnix,
+      cancelAfterUnix: cancelUnix,
+    });
+    const now = new Date().toISOString();
+    insertDevEscrow({
+      id: crypto.randomUUID(),
+      network,
+      tokenId: item.tokenId ?? getToken(network, item.issuer)?.id ?? null,
+      telegramUserId: String(userId),
+      owner: wallet.address,
+      issuer: item.issuer,
+      currencyCode: item.currencyCode,
+      ticker: item.ticker,
+      amount: escrow.amount,
+      finishAfter: finishUnix,
+      cancelAfter: cancelUnix,
+      beginAt: beginUnix,
+      sequence: sent.sequence,
+      createTxHash: sent.hash,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    });
+    resetSession(userId, network);
+    await sendMessage(
+      chatId,
+      '<b>Tokens locked in escrow</b>\n\n' +
+        `${fmtToken(escrow.amount)} $${esc(item.ticker)} are in escrow on ${NETWORK_MAP[network].label}.\n` +
+        `Begin date: <b>${fmtUnix(beginUnix)}</b>\n` +
+        `End date: <b>${fmtUnix(finishUnix)}</b>\n\n` +
+        'Open Escrows after the end date and tap Claim to return the tokens to your wallet.\n\n' +
+        `Tx: ${explorerTx(network, sent.hash)}`,
+      [[btn('View escrows', 'menu:escrow')], [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+    );
+  } catch (error) {
+    const raw = error?.message ?? 'Escrow failed.';
+    const message = /tecNO_PERMISSION/.test(raw) ? TOKEN_ESCROW_FLAG_MESSAGE : raw;
+    console.error('[bot] new escrow failed:', raw);
+    await sendMessage(chatId, `Could not lock the tokens: ${esc(message)}`, [
+      [btn('Try again', 'escrow:confirm'), btn('Cancel', 'escrow:cancel')],
+    ]);
+  }
 }
 
 let escrowWatching = false;
@@ -2910,6 +3419,7 @@ async function checkPendingEscrows() {
     const nowUnix = Math.floor(Date.now() / 1000);
     const pending = listPendingDevEscrows();
     for (const escrow of pending) {
+      if (!escrow.telegram_user_id) continue;
       if (nowUnix < Number(escrow.finish_after) + 4) continue;
       try {
         const walletRow = getBotWallet(escrow.telegram_user_id, escrow.network);
@@ -2926,7 +3436,9 @@ async function checkPendingEscrows() {
                 `<b>Your escrow is ready to release</b>\n\n` +
                   `${fmtToken(escrow.amount)} ${esc(escrow.ticker ?? 'tokens')} are in escrow on ` +
                   `${NETWORK_MAP[escrow.network]?.label ?? escrow.network}.\n\n` +
-                  'The bot does not keep your wallet key. Send your key to move the tokens to your wallet.',
+                  hasPassword(walletRow)
+                    ? 'Tap Release escrow and enter your password to move the tokens to your wallet.'
+                    : 'The bot does not keep your wallet key in memory now. Tap Release escrow and send your key to move the tokens to your wallet.',
                 [[btn('Release escrow', `escrow:release:${escrow.id}`)], [btn('Main menu', 'menu:home')]],
               );
             }
@@ -3102,7 +3614,7 @@ async function handleCommand(chatId, userId, network, command, args) {
       if (current.state === 'unlock') resetSession(userId, network);
       await sendMessage(
         chatId,
-        '<b>Keys locked</b>\n\nThe bot no longer has your wallet key in memory. It will ask for the key again before launch or trade.',
+        '<b>Keys locked</b>\n\nThe bot no longer has your wallet key in memory. It will ask for your password or key again before launch, trade or escrow.',
         [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
       );
       return;
@@ -3244,6 +3756,16 @@ async function handleMessage(msg) {
     return;
   }
 
+  if (session.state === 'password') {
+    await handlePasswordText(chatId, userId, network, session, text, msg);
+    return;
+  }
+
+  if (session.state === 'escrow') {
+    await handleEscrowText(chatId, userId, network, session, text);
+    return;
+  }
+
   if (session.state === 'launch') {
     await handleLaunchText(chatId, userId, session, text);
     return;
@@ -3285,8 +3807,10 @@ async function handleMessage(msg) {
         chatId,
         `<b>Wallet imported</b>\n\nNetwork: <b>${NETWORK_MAP[network].label}</b>\nAddress:\n<code>${wallet.classicAddress}</code>\n\n` +
           'The bot keeps the key in memory only. It does not save it on the server. Send /lock to remove it.\n' +
+          'Set a password to use this wallet for launch, trade and escrow without your phrase.\n' +
           'Keep your seed phrase and private key safe.',
         [
+          [btn('Set password', 'wallet:password')],
           [btn('Show keys', 'wallet:keys'), btn('Lock keys', 'wallet:lock')],
           [btn('Fund wallet', 'menu:fund'), btn('Refresh balance', 'wallet:refresh')],
           [btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')],
@@ -3473,6 +3997,49 @@ async function handleCallback(cb) {
     await sendMainMenu(chatId, userId, next, `Switched to ${NETWORK_MAP[next].label}.`);
     return;
   }
+  if (data === 'escrow:new') {
+    await answerCallback(cb.id);
+    await startNewEscrow(chatId, userId, network);
+    return;
+  }
+  if (data.startsWith('escrow:tok:')) {
+    await answerCallback(cb.id);
+    if (session.state !== 'escrow' || session.escrow?.stage !== 'pick') {
+      await sendMessage(chatId, 'That token list expired. Send /escrow to start again.', [[btn('Escrows', 'menu:escrow')]]);
+      return;
+    }
+    await promptEscrowAmount(chatId, userId, session, Number(data.slice('escrow:tok:'.length)));
+    return;
+  }
+  if (data === 'escrow:all') {
+    await answerCallback(cb.id);
+    if (session.state !== 'escrow' || session.escrow?.stage !== 'amount' || !session.escrow.selected) {
+      await sendMessage(chatId, 'That step expired. Send /escrow to start again.', [[btn('Escrows', 'menu:escrow')]]);
+      return;
+    }
+    session.escrow.amount = String(session.escrow.selected.balance);
+    await promptEscrowEnd(chatId, userId, session);
+    return;
+  }
+  if (data.startsWith('escrow:end:')) {
+    await answerCallback(cb.id);
+    if (session.state !== 'escrow' || session.escrow?.stage !== 'end' || !session.escrow.selected) {
+      await sendMessage(chatId, 'That step expired. Send /escrow to start again.', [[btn('Escrows', 'menu:escrow')]]);
+      return;
+    }
+    await applyEscrowEnd(chatId, userId, network, session, data.slice('escrow:end:'.length));
+    return;
+  }
+  if (data === 'escrow:confirm') {
+    await executeNewEscrow(chatId, userId, network, cb.id);
+    return;
+  }
+  if (data === 'escrow:cancel') {
+    await answerCallback(cb.id, 'Escrow cancelled.');
+    resetSession(userId, network);
+    await sendEscrows(chatId, userId, network);
+    return;
+  }
   if (data === 'escrow:release' || data.startsWith('escrow:release:')) {
     await answerCallback(cb.id);
     const escrowId = data.startsWith('escrow:release:') ? data.slice('escrow:release:'.length) : '';
@@ -3500,12 +4067,17 @@ async function handleCallback(cb) {
     await sendWalletKeys(chatId, userId, network);
     return;
   }
+  if (data === 'wallet:password') {
+    await answerCallback(cb.id);
+    await startPasswordSetup(chatId, userId, network);
+    return;
+  }
   if (data === 'wallet:lock') {
     await answerCallback(cb.id, 'Keys locked.');
     forgetKey(userId, network);
     await sendMessage(
       chatId,
-      '<b>Keys locked</b>\n\nThe bot no longer has your wallet key in memory. It will ask for the key again before launch or trade.',
+      '<b>Keys locked</b>\n\nThe bot no longer has your wallet key in memory. It will ask for your password or key again before launch, trade or escrow.',
       [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
     );
     return;
@@ -3789,7 +4361,7 @@ async function main() {
         { command: 'mytokens', description: 'View and edit your tokens' },
         { command: 'trade', description: 'Check a token position, buy or sell' },
         { command: 'earnings', description: 'Your developer earnings from trades' },
-        { command: 'escrow', description: 'View your dev token escrows' },
+        { command: 'escrow', description: 'View, create and claim token escrows' },
         { command: 'fees', description: 'Fee rule and fees earned' },
         { command: 'sniper', description: 'Your sniper wallet, buy amount and keys' },
         { command: 'network', description: 'Switch network' },
@@ -3810,7 +4382,7 @@ async function main() {
         'Ember launches and trades XRPL tokens in Telegram.\n\n' +
         'Launch: claim your dev tokens to your wallet, lock them in escrow until a release time, or claim them later from My tokens. Launch fee: 10% of pool liquidity, paid on top.\n\n' +
         'Trade: paste a token address (CA) to see your position, buy with XRP or sell your tokens.\n\n' +
-        'The bot does not store your wallet key. Save your 12-word phrase and private key. Issuer and LP keys are burned at launch.',
+        'Set a wallet password to use the bot for launch, trade and escrow. Save your 12-word phrase and private key too. Issuer and LP keys are burned at launch.',
     });
   } catch (error) {
     console.error('[bot] could not set the bot description:', error.message);

@@ -31,7 +31,12 @@ import {
   getFundRequest,
   markFundRequestFunded,
   getSetting,
+  insertDevEscrow,
+  getDevEscrow,
+  updateDevEscrow,
+  listEscrowsByOwner,
 } from './db.mjs';
+import { issuerAllowsTokenEscrow, rippleToUnix, TOKEN_ESCROW_FLAG_MESSAGE } from './escrow.mjs';
 import { createNonce, verifyAuth, requireSession } from './auth.mjs';
 import {
   getAccountBalanceDrops,
@@ -202,6 +207,7 @@ const CORE_TX_KEYS = [
   'fundPool',
   'feePayment',
   'issuerRipple',
+  'issuerLock',
   'poolTrust',
   'issuePool',
   'ammCreate',
@@ -390,6 +396,173 @@ app.put('/api/tokens/:network/:issuer', requireSession('edit'), (req, res) => {
   const saved = updateTokenMeta(network, issuer, merged, new Date().toISOString());
   syncTokenToRegistrySafe(saved, 'web metadata edit');
   res.json({ token: saved });
+});
+
+/* ---------- Token escrow (any holder) ---------- */
+
+function escrowView(row) {
+  return {
+    id: row.id,
+    network: row.network,
+    owner: row.owner,
+    issuer: row.issuer,
+    currencyCode: row.currency_code,
+    ticker: row.ticker,
+    amount: row.amount,
+    beginAt: Number(row.begin_at || Math.floor(new Date(row.created_at).getTime() / 1000)),
+    finishAfter: Number(row.finish_after),
+    cancelAfter: Number(row.cancel_after),
+    sequence: Number(row.sequence),
+    createTxHash: row.create_tx_hash,
+    finishTxHash: row.finish_tx_hash,
+    status: row.status,
+    createdAt: row.created_at,
+  };
+}
+
+function issuedTicker(currency) {
+  if (/^[A-Z0-9]{3}$/.test(currency)) return currency;
+  if (/^[0-9A-Fa-f]{40}$/.test(currency)) {
+    const raw = Buffer.from(currency, 'hex').toString('utf8').replace(/\0+$/g, '');
+    if (/^[\x20-\x7e]+$/.test(raw)) return raw.toUpperCase();
+  }
+  return currency;
+}
+
+app.get('/api/escrow/holdings', async (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  const address = String(req.query.address ?? '');
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (!isAddress(address)) throw new ApiError(400, 'Enter a valid XRPL address.');
+  let lines = [];
+  try {
+    const result = await rpc(network, 'account_lines', [{ account: address, ledger_index: 'validated' }]);
+    lines = result.lines ?? [];
+  } catch (error) {
+    if (error.rpcCode === 'actNotFound') return res.json({ holdings: [] });
+    throw new ApiError(502, 'Could not read your tokens from the XRP Ledger. Try again.');
+  }
+  const held = lines.filter((line) => line.currency !== 'XRP' && Number(line.balance) > 0);
+  const issuers = [...new Set(held.map((line) => line.account))];
+  const lockable = new Map(
+    await Promise.all(
+      issuers.map(async (issuer) => [issuer, await issuerAllowsTokenEscrow({ network, issuer })]),
+    ),
+  );
+  const holdings = held
+    .map((line) => {
+      const token = getToken(network, line.account);
+      const match = token && token.currencyCode === line.currency ? token : null;
+      const canLock = lockable.get(line.account) !== false;
+      return {
+        issuer: line.account,
+        currencyCode: line.currency,
+        ticker: match?.ticker ?? issuedTicker(line.currency),
+        name: match?.name ?? issuedTicker(line.currency),
+        balance: String(line.balance),
+        logoUrl: match?.logoUrl ?? null,
+        tokenId: match?.id ?? null,
+        lockable: canLock,
+        lockMessage: canLock ? null : TOKEN_ESCROW_FLAG_MESSAGE,
+      };
+    })
+    .sort((a, b) => Number(b.balance) - Number(a.balance));
+  res.json({ holdings });
+});
+
+app.get('/api/escrow/mine', (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  const address = String(req.query.address ?? '');
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (!isAddress(address)) throw new ApiError(400, 'Enter a valid XRPL address.');
+  res.json({ escrows: listEscrowsByOwner(address, network).map(escrowView) });
+});
+
+app.post('/api/escrow', requireSession('escrow'), async (req, res) => {
+  const body = req.body ?? {};
+  const session = req.session;
+  const network = body.network;
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (network !== session.network) throw new ApiError(403, 'Your escrow session is for a different network.');
+  if (!isValidHash(body.txHash)) throw new ApiError(400, 'Escrow transaction hash is invalid.');
+  if (!isAddress(body.issuer)) throw new ApiError(400, 'Token issuer is invalid.');
+  if (typeof body.currencyCode !== 'string' || !body.currencyCode) throw new ApiError(400, 'Token code is missing.');
+
+  let tx;
+  try {
+    tx = await rpc(network, 'tx', [{ transaction: String(body.txHash).toUpperCase() }]);
+  } catch (error) {
+    throw new ApiError(422, `The escrow transaction could not be read from the ledger. ${error.message}`);
+  }
+  if (tx.validated !== true) throw new ApiError(422, 'The escrow transaction is not validated yet. Try again in a moment.');
+  if (tx.meta?.TransactionResult !== 'tesSUCCESS') throw new ApiError(422, 'The escrow transaction failed on the ledger.');
+  if (tx.TransactionType !== 'EscrowCreate') throw new ApiError(422, 'That transaction is not an escrow.');
+  if (tx.Account !== session.address) throw new ApiError(422, 'The escrow was not signed by your wallet.');
+  if (tx.Destination !== session.address) throw new ApiError(422, 'This escrow does not return the tokens to your wallet.');
+  if (tx.Amount?.currency !== body.currencyCode || tx.Amount?.issuer !== body.issuer) {
+    throw new ApiError(422, 'The escrow token does not match.');
+  }
+  const finishAfter = rippleToUnix(tx.FinishAfter);
+  const cancelAfter = rippleToUnix(tx.CancelAfter);
+  if (!Number.isFinite(finishAfter) || !Number.isFinite(cancelAfter)) {
+    throw new ApiError(422, 'The escrow dates are not valid.');
+  }
+  const amount = String(tx.Amount?.value ?? '');
+  if (!(Number(amount) > 0)) throw new ApiError(422, 'The escrow amount is not valid.');
+  if (listEscrowsByOwner(session.address, network).some((row) => row.create_tx_hash === tx.hash)) {
+    throw new ApiError(409, 'This escrow is already saved.');
+  }
+  const token = getToken(network, tx.Amount.issuer);
+  const now = new Date().toISOString();
+  const saved = insertDevEscrow({
+    id: crypto.randomUUID(),
+    network,
+    tokenId: token?.id ?? null,
+    telegramUserId: null,
+    owner: session.address,
+    issuer: tx.Amount.issuer,
+    currencyCode: tx.Amount.currency,
+    ticker: typeof body.ticker === 'string' && body.ticker.trim() ? body.ticker.trim().toUpperCase().slice(0, 20) : issuedTicker(tx.Amount.currency),
+    amount,
+    finishAfter,
+    cancelAfter,
+    beginAt: Math.floor(Date.now() / 1000),
+    sequence: tx.Sequence,
+    createTxHash: tx.hash,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  });
+  res.status(201).json({ escrow: escrowView(saved) });
+});
+
+app.post('/api/escrow/:id/claim', requireSession('escrow'), async (req, res) => {
+  const { id } = req.params;
+  const body = req.body ?? {};
+  const row = getDevEscrow(id);
+  if (!row) throw new ApiError(404, 'Escrow not found.');
+  if (row.network !== req.session.network) throw new ApiError(403, 'Your escrow session is for a different network.');
+  if (row.owner !== req.session.address) throw new ApiError(403, 'Only the escrow owner can claim it.');
+  if (row.status !== 'pending') throw new ApiError(409, `This escrow is already ${row.status}.`);
+  if (!isValidHash(body.txHash)) throw new ApiError(400, 'Claim transaction hash is invalid.');
+  let tx;
+  try {
+    tx = await rpc(row.network, 'tx', [{ transaction: String(body.txHash).toUpperCase() }]);
+  } catch (error) {
+    throw new ApiError(422, `The claim transaction could not be read from the ledger. ${error.message}`);
+  }
+  if (tx.validated !== true) throw new ApiError(422, 'The claim transaction is not validated yet. Try again in a moment.');
+  if (tx.meta?.TransactionResult !== 'tesSUCCESS') throw new ApiError(422, 'The claim transaction failed on the ledger.');
+  if (tx.TransactionType !== 'EscrowFinish') throw new ApiError(422, 'That transaction is not an escrow claim.');
+  if (tx.Owner !== row.owner || Number(tx.OfferSequence) !== Number(row.sequence)) {
+    throw new ApiError(422, 'The claim does not match this escrow.');
+  }
+  const updated = updateDevEscrow(
+    row.id,
+    { status: 'finished', finishTxHash: tx.hash, error: null },
+    new Date().toISOString(),
+  );
+  res.json({ escrow: escrowView(updated) });
 });
 
 /* ---------- External funding page ---------- */

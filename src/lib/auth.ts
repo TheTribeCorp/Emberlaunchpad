@@ -43,7 +43,7 @@ interface NonceResponse {
   chain: string;
 }
 
-export type AuthPurpose = 'launch' | 'edit';
+export type AuthPurpose = 'launch' | 'edit' | 'escrow';
 
 /**
  * Proves control of the connected wallet.

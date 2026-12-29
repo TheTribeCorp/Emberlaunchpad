@@ -62,6 +62,9 @@ export function Header() {
               <NavLink to="/launch" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
                 Launch
               </NavLink>
+              <NavLink to="/escrow" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                Escrow
+              </NavLink>
               <Link to="/#how-it-works" className="nav-link">
                 How it works
               </Link>
@@ -145,6 +148,9 @@ export function Header() {
               </NavLink>
               <NavLink to="/launch" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
                 Launch a token
+              </NavLink>
+              <NavLink to="/escrow" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
+                Escrow tokens
               </NavLink>
               <Link to="/#how-it-works" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
                 How it works

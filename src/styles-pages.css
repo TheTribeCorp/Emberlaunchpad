@@ -2921,3 +2921,169 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Token escrow page ---------- */
+
+.escrow-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 28px;
+  align-items: start;
+  padding-top: 36px;
+  padding-bottom: 92px;
+}
+
+.escrow-main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.escrow-side {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.escrow-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.escrow-amount-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.escrow-amount-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.escrow-form select.input {
+  width: 100%;
+}
+
+.escrow-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 28px 12px;
+}
+
+.escrow-empty h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 28px;
+}
+
+.escrow-empty p,
+.escrow-muted {
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.escrow-muted {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.escrow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.escrow-item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: rgba(245, 236, 221, 0.025);
+}
+
+.escrow-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.escrow-item-top h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.escrow-item-top h3 span {
+  color: var(--text-soft);
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.escrow-item-top p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.escrow-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.escrow-dates span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.escrow-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.escrow-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.escrow-steps {
+  margin: 16px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.escrow-steps strong {
+  display: block;
+  color: var(--text);
+}
+
+@media (max-width: 960px) {
+  .escrow-layout {
+    grid-template-columns: 1fr;
+    padding-bottom: 64px;
+  }
+}

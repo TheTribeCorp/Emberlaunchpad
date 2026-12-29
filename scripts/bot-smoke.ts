@@ -570,6 +570,10 @@ async function main() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ method: 'account_info', params: [{ account: token.issuer, ledger_index: 'validated' }] }),
   }).then((r) => r.json() as Promise<{ result?: { account_data?: { Domain?: string; Flags?: number } } }>);
+  if ((Number(issuerAccount.result?.account_data?.Flags ?? 0) & 0x40000000) === 0) {
+    throw new Error('Issuer does not allow trust line locking (asfAllowTrustLineLocking).');
+  }
+  console.log('PASS issuer allows trust line locking on-chain.');
   const expectedDomainHex = Buffer.from(LAUNCH_DOMAIN, 'utf8').toString('hex').toUpperCase();
   if (issuerAccount.result?.account_data?.Domain?.toUpperCase() !== expectedDomainHex) {
     throw new Error(
@@ -974,8 +978,11 @@ async function main() {
     | undefined;
   if (!claimToken) throw new Error('Claim launch token was not saved.');
   const claimTxs = JSON.parse(claimToken.txs_json) as Record<string, string>;
-  if (claimTxs.devEscrow || claimTxs.issuerLock) {
-    throw new Error('Claim launch should not create an escrow or an issuer lock.');
+  if (claimTxs.devEscrow) {
+    throw new Error('Claim launch should not create an escrow.');
+  }
+  if (!claimTxs.issuerLock) {
+    throw new Error('Claim launch is missing the issuer lock transaction that allows token escrow.');
   }
   if (!claimTxs.issueDev) throw new Error('Claim launch has no dev token payment.');
   const claimLineCheck = await fetch('https://s.altnet.rippletest.net:51234', {

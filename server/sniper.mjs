@@ -2,8 +2,9 @@
  * Ember sniper.
  *
  * Each Telegram user has a sniper wallet per network. When the user launches a
- * token, that wallet buys the new token right after its AMM pool is created.
- * The buy is sent before the issuer and LP lock steps, so it is the first buy.
+ * token, that wallet buys the new token in the same Batch transaction that
+ * creates the AMM pool. The pool opens and the buy applies in the same ledger,
+ * in order, so it is the first trade of the new pool.
  *
  * Config:
  * - EMBER_SNIPER_ENABLED (or EMBER_SNIPER_ENABLED_<NETWORK>) = false to turn it off. On by default.
@@ -34,7 +35,11 @@ const FLAGS_SELL_IOC = 0x00080000 | 0x00020000;
 const TRUST_LIMIT = '1000000000000000';
 // Smallest token amount. With tfSell it is only a minimum; the offer takes the market rate.
 const MIN_TAKER_PAYS = '0.000001';
+// The first buy fills near the opening pool price. Accept up to 30% less.
+const MAX_SLIPPAGE_PERCENT = 30;
 const FEE_BUFFER_DROPS = 200_000n;
+// Global Batch flag: this transaction is an unsigned inner transaction.
+export const TF_INNER_BATCH_TXN = 0x40000000;
 
 function envValue(network, name) {
   const specific = process.env[`${name}_${String(network).toUpperCase()}`];
@@ -229,10 +234,31 @@ export async function sniperTrustLine(client, { telegramUserId, network, issuer,
 }
 
 /**
- * Send the first buy of the new pool. The offer sells the full sniper buy
- * amount of XRP at the AMM market rate and never rests on the order book.
+ * Smallest token amount the sniper accepts. The new pool fills close to
+ * poolTokens * buyXrp / (liquidityXrp + buyXrp). A floor 30% below that stops
+ * a bad price without failing the first buy.
  */
-export async function sniperFirstBuy(client, { telegramUserId, network, issuer, currencyCode }) {
+export function sniperMinTokens(buyDrops, poolTokensRaw, liquidityDropsRaw) {
+  try {
+    const poolTokens = BigInt(poolTokensRaw ?? '0');
+    const liquidity = BigInt(liquidityDropsRaw ?? '0');
+    if (poolTokens <= 0n || liquidity <= 0n) return MIN_TAKER_PAYS;
+    const scale = 1_000_000n;
+    const expected = (poolTokens * scale * buyDrops) / (liquidity + buyDrops);
+    const floor = (expected * BigInt(100 - MAX_SLIPPAGE_PERCENT)) / 100n;
+    if (floor <= 0n) return MIN_TAKER_PAYS;
+    const whole = (floor / scale).toString();
+    const frac = (floor % scale).toString().padStart(6, '0').replace(/0+$/, '');
+    // Keep at most 16 significant digits.
+    const digits = whole.replace(/^0+/, '').length || 1;
+    const value = frac ? `${whole}.${frac.slice(0, Math.max(0, 16 - digits))}`.replace(/\.$/, '') : whole;
+    return value === '0' ? MIN_TAKER_PAYS : value;
+  } catch {
+    return MIN_TAKER_PAYS;
+  }
+}
+
+async function prepareSniperBuy(client, { telegramUserId, network, poolTokens, liquidityDrops }) {
   const { wallet, info } = await fundedSniperWallet(client, telegramUserId, network);
   const buyXrp = getSniperBuyXrp(telegramUserId, network);
   const buyDrops = xrpToDrops(buyXrp);
@@ -245,22 +271,41 @@ export async function sniperFirstBuy(client, { telegramUserId, network, issuer, 
       `Your sniper wallet ${wallet.address} needs at least ${dropsToXrpString(needed)} XRP. It has ${dropsToXrpString(balance)} XRP.`,
     );
   }
-  const hash = await submit(client, wallet, {
-    TransactionType: 'OfferCreate',
-    TakerGets: buyDrops.toString(),
-    TakerPays: { currency: currencyCode, issuer, value: MIN_TAKER_PAYS },
-    Flags: FLAGS_SELL_IOC,
-  });
-  let tokens = null;
+  const minTokens = sniperMinTokens(buyDrops, poolTokens, liquidityDrops);
+  return { wallet, buyXrp, buyDrops, minTokens };
+}
+
+/** Token balance held by the sniper wallet. Best effort. */
+export async function readSniperTokens(client, address, issuer, currencyCode) {
   try {
-    const lines = await client.request({ command: 'account_lines', account: wallet.address, peer: issuer });
+    const lines = await client.request({ command: 'account_lines', account: address, peer: issuer });
     const line = (lines.result?.lines ?? []).find(
       (item) => item.currency === currencyCode && item.account === issuer,
     );
-    tokens = line?.balance ?? null;
+    return line?.balance ?? null;
   } catch {
-    tokens = null;
+    return null;
   }
+}
+
+/**
+ * Send the first buy of the new pool. The offer sells the full sniper buy
+ * amount of XRP at the AMM market rate and never rests on the order book.
+ */
+export async function sniperFirstBuy(client, { telegramUserId, network, issuer, currencyCode, poolTokens, liquidityDrops }) {
+  const { wallet, buyXrp, buyDrops, minTokens } = await prepareSniperBuy(client, {
+    telegramUserId,
+    network,
+    poolTokens,
+    liquidityDrops,
+  });
+  const hash = await submit(client, wallet, {
+    TransactionType: 'OfferCreate',
+    TakerGets: buyDrops.toString(),
+    TakerPays: { currency: currencyCode, issuer, value: minTokens },
+    Flags: FLAGS_SELL_IOC,
+  });
+  const tokens = await readSniperTokens(client, wallet.address, issuer, currencyCode);
   return {
     ok: true,
     address: wallet.address,
@@ -268,6 +313,34 @@ export async function sniperFirstBuy(client, { telegramUserId, network, issuer, 
     buyXrp,
     xrpDrops: buyDrops.toString(),
     tokens,
+  };
+}
+
+/**
+ * Build the unsigned sniper first-buy as an inner Batch transaction. The caller
+ * puts it in the same Batch as AMMCreate, right after it. Sequence, Fee and
+ * SigningPubKey are filled by autofill.
+ */
+export async function sniperBuyForBatch(client, { telegramUserId, network, issuer, currencyCode, poolTokens, liquidityDrops }) {
+  const { wallet, buyXrp, buyDrops, minTokens } = await prepareSniperBuy(client, {
+    telegramUserId,
+    network,
+    poolTokens,
+    liquidityDrops,
+  });
+  return {
+    wallet,
+    buyXrp,
+    buyDrops,
+    tx: {
+      TransactionType: 'OfferCreate',
+      Account: wallet.address,
+      TakerGets: buyDrops.toString(),
+      TakerPays: { currency: currencyCode, issuer, value: minTokens },
+      Flags: FLAGS_SELL_IOC | TF_INNER_BATCH_TXN,
+      Fee: '0',
+      SigningPubKey: '',
+    },
   };
 }
 

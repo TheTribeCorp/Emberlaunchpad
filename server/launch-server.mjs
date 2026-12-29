@@ -1,4 +1,4 @@
-import { Client, Wallet } from 'xrpl';
+import { Client, Wallet, hashes, signMultiBatch } from 'xrpl';
 import {
   BLACKHOLE_ADDRESS,
   LAUNCH_DOMAIN,
@@ -22,13 +22,24 @@ import {
   unixToRipple,
 } from './escrow.mjs';
 import {
+  TF_INNER_BATCH_TXN,
+  ensureSniperWallet,
+  getSniperBuyXrp,
   isSniperEnabled,
+  readSniperTokens,
   recordSniperTrade,
+  sniperBuyForBatch,
   sniperFirstBuy,
   sniperTrustLine,
+  xrpToDrops,
 } from './sniper.mjs';
 
 export const DEFAULT_TRADING_FEE = 300;
+// Global Batch flag: apply all inner transactions, in order, even if one fails.
+export const TF_INDEPENDENT = 0x00080000;
+// Extra drops for the Batch fee: the BatchSigner fee plus a load buffer.
+// The pool account holds one AMMCreate fee plus 25,000 drops from funding.
+export const BATCH_FEE_EXTRA_DROPS = 20_000;
 
 export class ServerLaunchError extends Error {
   constructor(message, stepId, txs = {}, extra = {}) {
@@ -140,8 +151,7 @@ async function submitLocalTx(client, wallet, tx, feeOverride) {
   throw lastError;
 }
 
-async function waitForValidated(client, hash, timeoutMs = 75_000) {
-  const started = Date.now();
+async function waitForValidated(client, hash, timeoutMs = 75_000) {  const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     try {
       const response = await client.request({ command: 'tx', transaction: hash });
@@ -159,6 +169,137 @@ async function waitForValidated(client, hash, timeoutMs = 75_000) {
     await sleep(1500);
   }
   throw new ServerLaunchError(`Transaction ${hash.slice(0, 10)}… was not validated in time.`, null, {});
+}
+
+async function ammExists(client, currencyCode, issuer) {
+  try {
+    await client.request({
+      command: 'amm_info',
+      asset: { currency: 'XRP' },
+      asset2: { currency: currencyCode, issuer },
+      ledger_index: 'validated',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function innerTxResult(client, hash) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      const response = await client.request({ command: 'tx', transaction: hash });
+      if (response.result?.validated === true) {
+        return response.result.meta?.TransactionResult ?? 'an unknown error';
+      }
+    } catch {
+      /* not in the ledger, or not committed */
+    }
+    await sleep(1000);
+  }
+  return null;
+}
+
+async function accountTxs(client, address) {
+  try {
+    const response = await client.request({
+      command: 'account_tx',
+      account: address,
+      ledger_index_min: -1,
+      ledger_index_max: -1,
+      limit: 200,
+      binary: false,
+    });
+    return (response.result?.transactions ?? []).map((entry) => ({
+      hash: entry.hash ?? entry.tx_json?.hash ?? null,
+      tx: entry.tx_json ?? entry.tx ?? entry,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function findAmmCreateHash(client, poolAddress) {
+  const found = (await accountTxs(client, poolAddress)).find(
+    ({ tx }) => tx.TransactionType === 'AMMCreate',
+  );
+  return found?.hash ?? null;
+}
+
+async function findSniperBuyHash(client, address, issuer, currencyCode) {
+  const found = (await accountTxs(client, address)).find(
+    ({ tx }) =>
+      tx.TransactionType === 'OfferCreate' &&
+      tx.TakerPays?.currency === currencyCode &&
+      tx.TakerPays?.issuer === issuer,
+  );
+  return found?.hash ?? null;
+}
+
+/**
+ * Create the AMM pool and send the sniper first buy in one Batch transaction.
+ * Both inner transactions apply in order in the same ledger, so the pool opens
+ * and the sniper buy is the first trade of the new pool.
+ */
+async function submitAmmWithSnipe(client, { poolWallet, amm, sniper }) {
+  const maxAttempts = 3;
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await sleep(1500 * attempt);
+    try {
+      const batch = {
+        TransactionType: 'Batch',
+        Account: poolWallet.address,
+        Flags: TF_INDEPENDENT,
+        RawTransactions: [
+          {
+            RawTransaction: {
+              TransactionType: 'AMMCreate',
+              Account: poolWallet.address,
+              ...amm,
+              Flags: TF_INNER_BATCH_TXN,
+              Fee: '0',
+              SigningPubKey: '',
+            },
+          },
+          { RawTransaction: { ...sniper.tx } },
+        ],
+      };
+      const prepared = await client.autofill(batch);
+      // Autofill covers the two Batch fees and the inner fees. Add the
+      // BatchSigner fee and a buffer for the current fee load. Do not double
+      // the pool account fee: it holds one AMMCreate fee plus 25,000 drops.
+      prepared.Fee = String(Number(prepared.Fee) + BATCH_FEE_EXTRA_DROPS);
+      prepared.LastLedgerSequence = Number(prepared.LastLedgerSequence) + 20;
+      signMultiBatch(sniper.wallet, prepared, { batchAccount: sniper.wallet.address });
+      const signed = poolWallet.sign(prepared);
+      const response = await client.submitAndWait(signed.tx_blob, { failHard: true });
+      const code = response.result?.meta?.TransactionResult ?? response.result?.engine_result;
+      if (code !== 'tesSUCCESS') {
+        throw new Error(
+          `Transaction failed on-ledger with ${code ?? 'an unknown error'}${response.result?.engine_result_message ? `: ${response.result.engine_result_message}` : ''}.`,
+        );
+      }
+      const innerHashes = prepared.RawTransactions.map((raw) => hashes.hashSignedTx(raw.RawTransaction));
+      const results = await Promise.all(innerHashes.map((hash) => innerTxResult(client, hash)));
+      return {
+        amm: { hash: innerHashes[0], result: results[0] },
+        snipe: { hash: innerHashes[1], result: results[1] },
+      };
+    } catch (error) {
+      lastError = error;
+      const message = String(error?.message ?? error);
+      // Retry only when the ledger clearly did not take the Batch. On a
+      // timeout the Batch may still apply, so the resume flow checks it first
+      // and never sends a second buy.
+      const retryable =
+        /telCAN_NOT_QUEUE|telINSUFFICIENT_FEE|tefMAX_LEDGER|greater than the transaction's LastLedgerSequence/i.test(
+          message,
+        );
+      if (!retryable || attempt === maxAttempts - 1) throw error;
+    }
+  }
+  throw lastError;
 }
 
 /**
@@ -450,13 +591,18 @@ export async function executeServerLaunch(input, onStep) {
     );
 
     // Allow this issuer's tokens to be held in escrow (asfAllowTrustLineLocking).
-    if (escrowEnabled || claimLater) {
+    // Every new launch enables this, so any holder can escrow the token later.
+    // On a resumed launch the issuer master key may already be disabled; skip the step then.
+    if (!completed.has('lockIssuerMaster')) {
       await run('issuerLock', () =>
         submitLocalTx(client, issuerWallet, {
           TransactionType: 'AccountSet',
           SetFlag: 17, // asfAllowTrustLineLocking
         }),
       );
+    } else {
+      completed.add('issuerLock');
+      onStep?.({ id: 'issuerLock', status: 'skipped' });
     }
 
     // Link the issuer account to the launchpad domain. This must happen
@@ -626,55 +772,166 @@ export async function executeServerLaunch(input, onStep) {
       network: input.network,
       issuer: issuerWallet.address,
       currencyCode,
+      poolTokens: poolTokens.toString(),
+      liquidityDrops: liquidity.drops.toString(),
+    };
+    const rememberSniper = (value) => {
+      recordSniperTrade({
+        network: input.network,
+        issuer: issuerWallet.address,
+        ticker,
+        address: value.address ?? null,
+        txHash: value.txHash ?? null,
+        xrpDrops: value.xrpDrops ?? '0',
+        tokens: value.tokens ?? '',
+        status: value.ok ? 'success' : 'failed',
+        error: value.error ?? null,
+      });
     };
 
     // Open the sniper trust line for the new token before the pool exists.
     const sniperTrust = await runSniper('snipeTrust', () => sniperTrustLine(client, sniperArgs));
 
-    if (!completed.has('ammCreate')) {
-      ammCreateHash = await run('ammCreate', () =>
-        submitLocalTx(
-          client,
-          poolWallet,
-          {
-            TransactionType: 'AMMCreate',
-            Amount: liquidity.drops.toString(),
-            Amount2: {
-              currency: currencyCode,
-              issuer: issuerWallet.address,
-              value: poolTokens.toString(),
-            },
-            TradingFee: tradingFee,
-          },
-          reserveInc.toString(),
-        ),
-      );
+    const ammTx = {
+      Amount: liquidity.drops.toString(),
+      Amount2: {
+        currency: currencyCode,
+        issuer: issuerWallet.address,
+        value: poolTokens.toString(),
+      },
+      TradingFee: tradingFee,
+    };
+
+    // Recover a pool or sniper buy that is already on the ledger, for example
+    // after a timeout or a crash before the checkpoint was saved. Never send
+    // a second buy.
+    const poolExists = await ammExists(client, currencyCode, issuerWallet.address);
+    if (poolExists && !completed.has('ammCreate')) {
+      const hash = await findAmmCreateHash(client, poolWallet.address);
+      if (!hash) {
+        throw new ServerLaunchError(
+          'The pool exists, but the pool creation transaction was not found yet.',
+          'ammCreate',
+          { ...txs },
+        );
+      }
+      ammCreateHash = hash;
+      txs.ammCreate = hash;
+      completed.add('ammCreate');
       saveCheckpoint();
-    } else {
-      onStep?.({ id: 'ammCreate', status: 'done', hash: txs.ammCreate });
     }
 
-    // First buy: sent right after the pool is validated, before the lock steps.
+    // When the sniper is ready, put its first buy in the same Batch as the pool
+    // creation. The buy applies right after the pool opens, in the same ledger.
+    let batchSniper = null;
+    if (sniperEnabled && !poolExists && !completed.has('ammCreate') && !completed.has('snipe') && sniperTrust?.ok) {
+      try {
+        batchSniper = await sniperBuyForBatch(client, sniperArgs);
+      } catch {
+        // Not enough XRP in the sniper wallet. Create the pool alone; the
+        // sniper step reports the error below.
+        batchSniper = null;
+      }
+    }
+
+    if (completed.has('ammCreate')) {
+      onStep?.({ id: 'ammCreate', status: 'done', hash: txs.ammCreate });
+    } else if (batchSniper) {
+      currentStep = 'ammCreate';
+      onStep?.({ id: 'ammCreate', status: 'active' });
+      let outcome;
+      try {
+        outcome = await submitAmmWithSnipe(client, { poolWallet, amm: ammTx, sniper: batchSniper });
+      } catch (error) {
+        const message = errorMessage(error);
+        onStep?.({ id: 'ammCreate', status: 'error', error: message });
+        saveCheckpoint();
+        throw new ServerLaunchError(message, 'ammCreate', { ...txs }, { cause: error });
+      }
+      if (outcome.amm.result !== 'tesSUCCESS') {
+        const message = `Transaction failed on-ledger with ${outcome.amm.result ?? 'an unknown error'}.`;
+        onStep?.({ id: 'ammCreate', status: 'error', error: message });
+        saveCheckpoint();
+        throw new ServerLaunchError(message, 'ammCreate', { ...txs });
+      }
+      ammCreateHash = outcome.amm.hash;
+      txs.ammCreate = outcome.amm.hash;
+      completed.add('ammCreate');
+      onStep?.({ id: 'ammCreate', status: 'done', hash: outcome.amm.hash });
+      currentStep = null;
+      saveCheckpoint();
+
+      // First buy from the same Batch. It is the first trade of the pool.
+      currentStep = 'snipe';
+      onStep?.({ id: 'snipe', status: 'active' });
+      if (outcome.snipe.result === 'tesSUCCESS') {
+        const tokens = await readSniperTokens(
+          client,
+          batchSniper.wallet.address,
+          issuerWallet.address,
+          currencyCode,
+        );
+        txs.snipe = outcome.snipe.hash;
+        completed.add('snipe');
+        sniper = {
+          ok: true,
+          address: batchSniper.wallet.address,
+          txHash: outcome.snipe.hash,
+          buyXrp: batchSniper.buyXrp,
+          xrpDrops: batchSniper.buyDrops.toString(),
+          tokens,
+        };
+        onStep?.({ id: 'snipe', status: 'done', hash: outcome.snipe.hash });
+      } else {
+        const message = `Transaction failed on-ledger with ${outcome.snipe.result ?? 'an unknown error'}.`;
+        sniper = { ok: false, error: message };
+        onStep?.({ id: 'snipe', status: 'error', error: message });
+      }
+      currentStep = null;
+      rememberSniper(sniper);
+      saveCheckpoint();
+    } else {
+      ammCreateHash = await run('ammCreate', () =>
+        submitLocalTx(client, poolWallet, { TransactionType: 'AMMCreate', ...ammTx }, reserveInc.toString()),
+      );
+      saveCheckpoint();
+    }
+
+    // If the pool was recovered and the Batch already bought, keep that buy.
+    if (sniperEnabled && !completed.has('snipe') && poolExists) {
+      const address = ensureSniperWallet(input.telegramUserId, input.network).address;
+      const tokens = await readSniperTokens(client, address, issuerWallet.address, currencyCode);
+      if (tokens && Number(tokens) > 0) {
+        const hash = await findSniperBuyHash(client, address, issuerWallet.address, currencyCode);
+        if (hash) txs.snipe = hash;
+        completed.add('snipe');
+        const buyXrp = getSniperBuyXrp(input.telegramUserId, input.network);
+        sniper = {
+          ok: true,
+          address,
+          txHash: hash,
+          buyXrp,
+          xrpDrops: xrpToDrops(buyXrp).toString(),
+          tokens,
+        };
+        onStep?.({ id: 'snipe', status: 'done', ...(hash ? { hash } : {}) });
+        rememberSniper(sniper);
+        saveCheckpoint();
+      }
+    }
+
+    // First buy (when it was not in the Batch): sent right after the pool is
+    // validated, before the lock steps.
     if (sniperEnabled) {
-      if (!completed.has('snipe')) {
+      if (completed.has('snipe')) {
+        if (!sniper) onStep?.({ id: 'snipe', status: 'done', ...(txs.snipe ? { hash: txs.snipe } : {}) });
+      } else {
         sniper = await runSniper('snipe', () => {
           if (!sniperTrust?.ok) throw new Error(sniperTrust?.error ?? 'The sniper wallet is not ready.');
           return sniperFirstBuy(client, sniperArgs);
         });
-        recordSniperTrade({
-          network: input.network,
-          issuer: issuerWallet.address,
-          ticker,
-          address: sniper.address ?? null,
-          txHash: sniper.txHash ?? null,
-          xrpDrops: sniper.xrpDrops ?? '0',
-          tokens: sniper.tokens ?? '',
-          status: sniper.ok ? 'success' : 'failed',
-          error: sniper.error ?? null,
-        });
+        rememberSniper(sniper);
         saveCheckpoint();
-      } else {
-        onStep?.({ id: 'snipe', status: 'done', ...(txs.snipe ? { hash: txs.snipe } : {}) });
       }
     }
 

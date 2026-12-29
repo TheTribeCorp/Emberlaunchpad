@@ -11,6 +11,7 @@ const LaunchPage = lazy(() => import('./pages/LaunchPage'));
 const TokenPage = lazy(() => import('./pages/TokenPage'));
 const EditPage = lazy(() => import('./pages/EditPage'));
 const FundPage = lazy(() => import('./pages/FundPage'));
+const EscrowPage = lazy(() => import('./pages/EscrowPage'));
 
 function ScrollManager() {
   const location = useLocation();
@@ -74,6 +75,7 @@ export default function App() {
                   <Route path="/token/:network/:issuer" element={<TokenPage />} />
                   <Route path="/token/:network/:issuer/edit" element={<EditPage />} />
                   <Route path="/fund/:id" element={<FundPage />} />
+                  <Route path="/escrow" element={<EscrowPage />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </Suspense>

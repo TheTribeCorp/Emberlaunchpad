@@ -153,7 +153,7 @@ export function createNonce(req, res) {
   const { address, network, purpose } = req.body ?? {};
   if (!isAddress(address)) throw new ApiError(400, 'Enter a valid XRPL address.');
   if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
-  if (!['launch', 'edit'].includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
+  if (!['launch', 'edit', 'escrow'].includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
 
   const nonce = crypto.randomBytes(16).toString('hex');
   const now = Date.now();
@@ -175,7 +175,7 @@ export function verifyAuth(req, res) {
     throw new ApiError(400, 'Sign-in nonce is invalid.');
   }
   if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
-  if (!['launch', 'edit'].includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
+  if (!['launch', 'edit', 'escrow'].includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
   if (!proof || typeof proof !== 'object') throw new ApiError(400, 'Sign-in proof is missing.');
 
   const challenge = getChallenge(nonce);

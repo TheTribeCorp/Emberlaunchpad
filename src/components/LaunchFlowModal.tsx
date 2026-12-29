@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import { TokenMark } from './TokenMark';
-import { FlameMark } from './Logo';
 import { explorerAccountUrl, explorerTxUrl, getNetwork } from '../lib/networks';
 import {
   formatPercent,
@@ -249,7 +248,6 @@ export function LaunchFlowModal({
                 Cancel
               </button>
               <button type="button" className="btn btn-primary" onClick={onConfirm}>
-                <FlameMark size={17} />
                 Launch ${summary.ticker}
               </button>
             </div>

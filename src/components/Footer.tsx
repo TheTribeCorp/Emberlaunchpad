@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { FlameMark } from './Logo';
+import { EmberMark } from './Logo';
 
 export function Footer() {
   return (
@@ -8,7 +8,7 @@ export function Footer() {
         <div className="footer-brand">
           <Link to="/" className="brand" aria-label="Ember home">
             <span className="brand-mark">
-              <FlameMark size={19} />
+              <EmberMark size={34} />
             </span>
             <span className="brand-word">
               ember<span className="brand-dot">.</span>

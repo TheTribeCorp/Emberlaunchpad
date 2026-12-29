@@ -18,6 +18,7 @@ export const MAX_TRADING_FEE_PERCENT = Number(FEES.maxTradingFeePercent ?? 1);
 
 export const BLACKHOLE_ADDRESS = 'rrrrrrrrrrrrrrrrrrrrBZbvji';
 export const LSF_DISABLE_MASTER = 0x00100000;
+export const LSF_ALLOW_TRUST_LINE_LOCKING = 0x40000000;
 
 export const MIN_LIQUIDITY_XRP = 10;
 export const MAX_LIQUIDITY_XRP = 1_000_000_000;
@@ -57,6 +58,7 @@ export function domainToHex(domain) {
 export const AUTH_STATEMENTS = {
   launch: 'Authorize Ember to register this token launch in its public registry.',
   edit: "Authorize Ember to update this token's public metadata.",
+  escrow: 'Authorize Ember to record this token escrow in your escrow list.',
 };
 
 export const TX_KEYS = [
@@ -64,6 +66,7 @@ export const TX_KEYS = [
   'fundPool',
   'feePayment',
   'issuerRipple',
+  'issuerLock',
   'issuerDomain',
   'poolTrust',
   'devTrust',

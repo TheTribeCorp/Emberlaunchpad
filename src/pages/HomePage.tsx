@@ -22,7 +22,7 @@ import { LAUNCH_FEE_PERCENT, TIERS, formatCompact, formatXrp } from '../lib/toke
 import type { Token } from '../lib/types';
 import { TokenCard } from '../components/TokenCard';
 import { TokenMark } from '../components/TokenMark';
-import { FlameMark } from '../components/Logo';
+import { EmberMark } from '../components/Logo';
 
 export function HomePage() {
   const { network } = useWallet();
@@ -451,8 +451,8 @@ export function HomePage() {
           ) : tokens.length === 0 ? (
             <div className="empty-state empty-state-first">
               <span className="empty-glow" aria-hidden="true" />
-              <span className="empty-icon">
-                <FlameMark size={28} />
+              <span className="empty-icon empty-icon-brand">
+                <EmberMark size={58} />
               </span>
               <span className="kicker">No launches yet</span>
               <h3>

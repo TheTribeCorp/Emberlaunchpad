@@ -1,4 +1,10 @@
-import { ApiError, BLACKHOLE_ADDRESS, LSF_DISABLE_MASTER, NETWORK_MAP } from './config.mjs';
+import {
+  ApiError,
+  BLACKHOLE_ADDRESS,
+  LSF_ALLOW_TRUST_LINE_LOCKING,
+  LSF_DISABLE_MASTER,
+  NETWORK_MAP,
+} from './config.mjs';
 
 const reservesCache = new Map();
 
@@ -142,6 +148,12 @@ export async function verifyLaunchOnChain({ network, issuer, pool, currencyCode 
   }
   if ((issuerSigners.account_objects?.length ?? 0) > 0 || (poolSigners.account_objects?.length ?? 0) > 0) {
     throw new ApiError(422, 'A blackholed account still has a signer list.');
+  }
+  if ((Number(issuerInfo.account_data?.Flags ?? 0) & LSF_ALLOW_TRUST_LINE_LOCKING) === 0) {
+    throw new ApiError(
+      422,
+      'The issuer did not turn on Allow Trust Line Locking, so this token cannot be used in escrow.',
+    );
   }
 
   const amm = ammInfo.amm;

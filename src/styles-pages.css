@@ -3087,3 +3087,370 @@
     padding-bottom: 64px;
   }
 }
+
+/* ---------- Presale (resale) launch ---------- */
+
+.launch-mode-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--text-soft);
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.45;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.mode-card:hover {
+  border-color: var(--line-strong);
+  background: var(--bg-panel-2);
+}
+
+.mode-card strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.mode-card.active {
+  border-color: var(--ember);
+  background: linear-gradient(180deg, rgba(255, 90, 31, 0.12), rgba(255, 90, 31, 0.03));
+}
+
+.mode-card-kicker {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.split-bar-investors {
+  background: var(--amber);
+}
+
+.legend-investors {
+  background: var(--amber);
+}
+
+.presale-lock-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-panel);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mode-chip.active {
+  border-color: var(--ember);
+  color: var(--text);
+  background: rgba(255, 90, 31, 0.14);
+}
+
+.presale-steps {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.presale-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.presale-step {
+  margin: 0;
+  color: var(--muted);
+}
+
+.presale-step-done {
+  color: var(--lime);
+}
+
+.presale-step-error {
+  color: var(--red);
+}
+
+.presale-success-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.presales-section {
+  padding-top: 28px;
+}
+
+.presale-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.presale-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 26px;
+}
+
+.presale-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+}
+
+.presale-stat span {
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.presale-stat strong {
+  color: var(--text);
+  font-size: 26px;
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+
+.presale-stat small {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.presale-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+}
+
+.presale-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+}
+
+.presale-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.presale-card-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.presale-card-title strong {
+  color: var(--text);
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.presale-card-title span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.presale-badge {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--line-strong);
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.presale-badge-live {
+  color: var(--lime);
+  border-color: rgba(199, 243, 110, 0.4);
+}
+
+.presale-badge-filled,
+.presale-badge-launched {
+  color: var(--amber);
+  border-color: rgba(255, 193, 90, 0.4);
+}
+
+.presale-badge-failed,
+.presale-badge-refunded {
+  color: var(--red);
+  border-color: rgba(255, 115, 105, 0.4);
+}
+
+.presale-card-desc {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.presale-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.presale-progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-panel-2);
+  overflow: hidden;
+}
+
+.presale-progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--amber), var(--ember));
+}
+
+.presale-progress-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.presale-progress-labels strong {
+  color: var(--text);
+}
+
+.presale-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin: 0;
+}
+
+.presale-rows div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.presale-rows dt {
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.presale-rows dd {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.presale-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.presale-links {
+  display: inline-flex;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.presale-links a {
+  color: var(--ember-bright);
+  text-decoration: none;
+}
+
+.presales-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 34px 28px;
+  border-radius: 18px;
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-panel);
+  color: var(--text-soft);
+}
+
+.presales-empty h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  color: var(--text);
+}
+
+.presale-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 22px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 960px) {
+  .launch-mode-picker,
+  .presale-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .presale-grid {
+    grid-template-columns: 1fr;
+  }
+}

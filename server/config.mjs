@@ -16,6 +16,27 @@ export const LAUNCH_FEE_PERCENT = Number(FEES.launchFeePercent);
 export const DEV_TRADE_FEE_PERCENT = Number(FEES.devTradeFeePercent ?? 0.5);
 export const MAX_TRADING_FEE_PERCENT = Number(FEES.maxTradingFeePercent ?? 1);
 
+/* ---------- Presale (resale) launch ---------- */
+
+/** Flat XRP service fee to make a presale live. */
+export const PRESALE_FEE_DROPS = BigInt(Math.round(Number(FEES.presaleFeeXrp ?? 2) * 1_000_000));
+export const PRESALE_MAX_DEV_PERCENT = Number(FEES.presaleMaxDevPercent ?? 50);
+/** Allowed dev lock times in days, counted from the moment the token goes live. */
+export const PRESALE_LOCK_DAYS = (Array.isArray(FEES.presaleDevLockDays) ? FEES.presaleDevLockDays : [14, 30])
+  .map((value) => Number(value))
+  .filter((value) => Number.isInteger(value) && value > 0);
+export const PRESALE_GO_LIVE_DELAY_SECONDS = Number(FEES.presaleGoLiveDelaySeconds ?? 3600);
+export const PRESALE_MIN_GOAL_XRP = Number(FEES.presaleMinGoalXrp ?? 10);
+export const PRESALE_MAX_GOAL_XRP = Number(FEES.presaleMaxGoalXrp ?? 1_000_000_000);
+export const PRESALE_MIN_DURATION_HOURS = Number(FEES.presaleMinDurationHours ?? 1);
+export const PRESALE_MAX_DURATION_HOURS = Number(FEES.presaleMaxDurationHours ?? 720);
+export const PRESALE_MILESTONES = (Array.isArray(FEES.presaleMilestones) ? FEES.presaleMilestones : [25, 50, 100])
+  .map((value) => Number(value))
+  .filter((value) => Number.isFinite(value) && value > 0);
+export const PRESALE_MIN_CONTRIBUTION_DROPS = BigInt(
+  Math.round(Number(FEES.presaleMinContributionXrp ?? 0.1) * 1_000_000),
+);
+
 export const BLACKHOLE_ADDRESS = 'rrrrrrrrrrrrrrrrrrrrBZbvji';
 export const LSF_DISABLE_MASTER = 0x00100000;
 export const LSF_ALLOW_TRUST_LINE_LOCKING = 0x40000000;

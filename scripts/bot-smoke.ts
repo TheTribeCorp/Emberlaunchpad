@@ -21,6 +21,10 @@ const ROOT = process.cwd();
 const DB_PATH = path.join(ROOT, 'server', 'data', 'bot-test.sqlite');
 const USER_ID = 99001122;
 const TRADER_ID = 99001133;
+const TRADER2_ID = 99001144;
+const TESTNET_RPC = 'https://s.altnet.rippletest.net:51234';
+const TESTNET_WSS = 'wss://s.altnet.rippletest.net:51233';
+const BLACKHOLE = 'rrrrrrrrrrrrrrrrrrrrBZbvji';
 const BOT_TOKEN = '123456:TEST_TOKEN';
 const LAUNCH_DOMAIN = (process.env.SMOKE_LAUNCH_DOMAIN ?? '').trim() || 'emberlaunchpad.test';
 const TOML_SYNC_KEY = (process.env.SMOKE_TOML_SYNC_KEY ?? '').trim();
@@ -251,6 +255,43 @@ async function rpcTx(hash: string): Promise<Record<string, unknown>> {
   return json.result;
 }
 
+async function rpcRequest(method: string, params: unknown[]): Promise<Record<string, unknown>> {
+  const response = await fetch(TESTNET_RPC, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method, params }),
+  });
+  const json = (await response.json()) as { result?: Record<string, unknown> };
+  if (!json.result) throw new Error(`RPC ${method} failed.`);
+  return json.result;
+}
+
+async function sendFromFaucet(destination: string, drops: bigint) {
+  const client = new Client(TESTNET_WSS);
+  await client.connect();
+  try {
+    const faucet = await client.fundWallet();
+    const prepared = await client.autofill({
+      TransactionType: 'Payment',
+      Account: faucet.wallet.address,
+      Destination: destination,
+      Amount: drops.toString(),
+    });
+    const signed = faucet.wallet.sign(prepared);
+    const result = await client.submitAndWait(signed.tx_blob);
+    const code = (result.result as { meta?: { TransactionResult?: string } }).meta?.TransactionResult;
+    if (code !== 'tesSUCCESS') throw new Error(`Faucet payment failed: ${code}`);
+  } finally {
+    await client.disconnect();
+  }
+}
+
+async function accountDrops(address: string): Promise<{ balance: bigint; ownerCount: bigint }> {
+  const result = await rpcRequest('account_info', [{ account: address, ledger_index: 'validated' }]);
+  const data = result.account_data as { Balance?: string; OwnerCount?: number } | undefined;
+  return { balance: BigInt(data?.Balance ?? '0'), ownerCount: BigInt(data?.OwnerCount ?? 0) };
+}
+
 async function main() {
   cleanupFiles();
   await new Promise<void>((resolve) => telegramServer.listen(0, '127.0.0.1', resolve));
@@ -407,6 +448,8 @@ async function main() {
   /* 3. Launch flow */
   from = mark();
   await userText('/launch');
+  const modePrompt = await waitForMessage('launch mode', (m) => m.text.includes('Choose how you want to launch'), from);
+  await click('launch:mode:instant', modePrompt.message_id);
   await waitForMessage('launch step 1', (m) => m.text.includes('Step 1 of 12'), from);
   await userText('Ember Bot Spark');
   await waitForMessage('launch step 2', (m) => m.text.includes('Step 2 of 12'), from);
@@ -888,7 +931,7 @@ async function main() {
   /* 9. /escrow */
   from = mark();
   await userText('/escrow');
-  const escrowsMessage = await waitForMessage('escrows', (m) => m.text.includes('Your dev escrows on Testnet'), from);
+  const escrowsMessage = await waitForMessage('escrows', (m) => m.text.includes('Your escrows on Testnet'), from);
   if (!escrowsMessage.text.includes('$BOTSPK') || !escrowsMessage.text.includes('finished')) {
     throw new Error(`Escrow list is missing the released escrow.\n${escrowsMessage.text}`);
   }
@@ -915,7 +958,9 @@ async function main() {
 
   from = mark();
   await userText('/launch');
-  await waitForMessage('claim launch step 1', (m) => m.text.includes('Step 1 of 12') && m.text.includes('New launch'), from);
+  const claimMode = await waitForMessage('claim launch mode', (m) => m.text.includes('Choose how you want to launch'), from);
+  await click('launch:mode:instant', claimMode.message_id);
+  await waitForMessage('claim launch step 1', (m) => m.text.includes('Step 1 of 12') && m.text.includes('Instant launch'), from);
   await userText('Ember Claim Token');
   await waitForMessage('claim launch step 2', (m) => m.text.includes('Step 2 of 12'), from);
   await userText('BOTCLM');
@@ -1022,6 +1067,8 @@ async function main() {
 
   from = mark();
   await userText('/launch');
+  const laterMode = await waitForMessage('later launch mode', (m) => m.text.includes('Choose how you want to launch'), from);
+  await click('launch:mode:instant', laterMode.message_id);
   await waitForMessage('later launch step 1', (m) => m.text.includes('Step 1 of 12'), from);
   await userText('Ember Later Token');
   await waitForMessage('later launch step 2', (m) => m.text.includes('Step 2 of 12'), from);
@@ -1209,6 +1256,533 @@ async function main() {
     throw new Error('My tokens still shows the Claim button after the claim.');
   }
   console.log('PASS Claim in My tokens released the dev tokens; they are now in the wallet and in the holders list.');
+
+  /* 12. Presale (resale) flow: create, contribute, fill, launch, alerts, refund path */
+  console.log('\n--- Presale flow: create, contribute, fill, launch, group alerts, refund ---');
+  const reserveBase = BigInt(1_000_000);
+  const reserveInc = BigInt(200_000);
+  const spendableAfterReserve = (balance: bigint, ownerCount: bigint) => balance - (reserveBase + ownerCount * reserveInc);
+  const balanceOf = async (address: string) => (await accountDrops(address)).balance;
+  const ensureDevSpendable = async (targetDrops: bigint) => {
+    const info = await accountDrops(botAddress);
+    const spendable = spendableAfterReserve(info.balance, info.ownerCount);
+    if (spendable >= targetDrops) return;
+    const topUp = targetDrops - (spendable > 0n ? spendable : 0n) + BigInt(2_000_000);
+    await sendFromFaucet(botAddress, topUp);
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const after = await accountDrops(botAddress);
+      if (spendableAfterReserve(after.balance, after.ownerCount) >= targetDrops) break;
+    }
+    console.log(`Faucet sent ${Number(topUp) / 1_000_000} XRP to the dev wallet for the presale.`);
+  };
+  const readLineBalance = async (address: string, issuer: string, currency: string) => {
+    const result = await rpcRequest('account_lines', [{ account: address, peer: issuer, ledger_index: 'validated' }]);
+    const lines = (result.lines ?? []) as Array<{ currency: string; account: string; balance: string }>;
+    const line = lines.find((entry) => entry.currency === currency && entry.account === issuer);
+    return line ? Number(line.balance) : 0;
+  };
+  const assertIncludes = (label: string, text: string, expectedList: string[]) => {
+    for (const expected of expectedList) {
+      if (!text.includes(expected)) throw new Error(`${label} is missing "${expected}".\n${text}`);
+    }
+  };
+
+  await ensureDevSpendable(BigInt(20_000_000));
+  const presaleMark = mark();
+
+  /* 12a. Create presale 1: dev 20%, investors 40%, pool 40%; goal 20 XRP, soft cap 10 XRP, 6 hours, 2 weeks lock */
+  from = mark();
+  await userText('/launch');
+  const preMode = await waitForMessage('presale mode', (m) => m.text.includes('Choose how you want to launch'), from);
+  await click('launch:mode:presale', preMode.message_id);
+  await waitForMessage('presale step 1', (m) => m.text.includes('<b>New presale launch on Testnet</b>') && m.text.includes('Presale step 1'), from);
+  await userText('Ember Presale Token');
+  await waitForMessage('presale step 2', (m) => m.text.includes('Step 2 of 12'), from);
+  await userText('BOTPRE');
+  const preDesc = await waitForMessage('presale step 3', (m) => m.text.includes('Step 3 of 12'), from);
+  from = mark();
+  await click('flow:skip:description', preDesc.message_id);
+  const preSupply = await waitForMessage('presale step 4', (m) => m.text.includes('Presale step 4'), from);
+  from = mark();
+  await click('flow:supply:100000000', preSupply.message_id);
+  const preDev = await waitForMessage('presale step 5', (m) => m.text.includes('Presale step 5') && m.text.includes('dev allocation'), from);
+  from = mark();
+  await click('flow:dev:20', preDev.message_id);
+  await waitForMessage('presale step 6', (m) => m.text.includes('Presale step 6') && m.text.includes('funding goal'), from);
+  await userText('20');
+  await waitForMessage('presale step 7', (m) => m.text.includes('Presale step 7') && m.text.includes('soft cap'), from);
+  await userText('10');
+  const preDur = await waitForMessage('presale step 8', (m) => m.text.includes('Presale step 8'), from);
+  from = mark();
+  await click('presale:dur:6', preDur.message_id);
+  const preLock = await waitForMessage('presale step 9', (m) => m.text.includes('Presale step 9'), from);
+  if (!findButton(preLock, 'presale:lock:14') || !findButton(preLock, 'presale:lock:30')) {
+    throw new Error('Presale lock step does not offer 2 weeks and 1 month.');
+  }
+  from = mark();
+  await click('presale:lock:14', preLock.message_id);
+  const preLogo = await waitForMessage('presale logo step', (m) => m.text.includes('Presale step 10'), from);
+  from = mark();
+  await userPhoto();
+  await waitForMessage('presale logo saved', (m) => m.text.includes('Logo saved.'), from);
+  const preWeb = await waitForMessage('presale website step', (m) => m.text.includes('Presale step 11'), from);
+  from = mark();
+  await click('flow:skip:website', preWeb.message_id);
+  const preTw = await waitForMessage('presale twitter step', (m) => m.text.includes('Presale step 12'), from);
+  from = mark();
+  await click('flow:skip:twitter', preTw.message_id);
+  const preTg = await waitForMessage('presale telegram step', (m) => m.text.includes('Presale step 13'), from);
+  from = mark();
+  await click('flow:skip:telegram', preTg.message_id);
+  const preConfirm = await waitForMessage('presale confirm', (m) => m.text.includes('Final check: create the $BOTPRE presale?'), from);
+  assertIncludes('Presale confirm', preConfirm.text, [
+    'Service fee (to fee wallet): <b>2 XRP</b>',
+    'Dev allocation: <b>20%</b> · 20,000,000 BOTPRE',
+    'Dev lock: <b>2 weeks</b> after the token goes live',
+    'Presale investors: <b>40%</b> · 40,000,000 BOTPRE',
+    'AMM pool: <b>40%</b> · 40,000,000 BOTPRE',
+    'Funding goal: <b>20 XRP</b>',
+    'Soft cap: <b>10 XRP</b>',
+    'Presale duration: <b>6 hours</b>',
+    'Token goes live: <b>1 hour after the presale ends</b>',
+  ]);
+  if (!findButton(preConfirm, 'presale:confirm')) throw new Error('Presale confirm message has no create button.');
+  console.log('PASS presale steps collected; split, 2 XRP fee, lock, goal, soft cap and go-live delay show on the confirm screen.');
+
+  from = mark();
+  await userText('/lock');
+  await waitForMessage('keys locked before presale', (m) => m.text.includes('Keys locked'), from);
+  from = mark();
+  await click('presale:confirm', preConfirm.message_id);
+  await waitForMessage('presale unlock prompt', (m) => m.text.includes('Unlock your wallet'), from);
+  from = mark();
+  await userText(botPhrase);
+  const presaleLiveMsg = await waitForMessage('presale live', (m) => m.text.includes('<b>Presale live: $BOTPRE</b>'), from, 150_000);
+  assertIncludes('Presale live message', presaleLiveMsg.text, [
+    'Name: Ember Presale Token',
+    'Goal: <b>20 XRP</b>',
+    'Soft cap: 10 XRP',
+    'Service fee paid: <b>2 XRP</b>',
+    'locked 2 weeks after launch',
+    'Investors: 40% · AMM pool: 40%',
+  ]);
+
+  db = new DatabaseSync(DB_PATH);
+  let preRow = db.prepare("SELECT * FROM presales WHERE ticker = 'BOTPRE'").get() as Record<string, string | number | null> | undefined;
+  if (!preRow) throw new Error('Presale row was not saved.');
+  const presaleId = String(preRow.id);
+  if (preRow.status !== 'live') throw new Error(`Presale status should be live, got ${preRow.status}.`);
+  if (preRow.network !== 'testnet' || Number(preRow.dev_percent) !== 20 || Number(preRow.goal_drops) !== 20_000_000) {
+    throw new Error('Presale row does not match the confirm data.');
+  }
+  if (Number(preRow.soft_cap_drops) !== 10_000_000 || String(preRow.raised_drops) !== '0' || Number(preRow.dev_lock_days) !== 14) {
+    throw new Error('Presale soft cap, raised amount or lock is wrong.');
+  }
+  if (Number(preRow.ends_at) <= Math.floor(Date.now() / 1000)) throw new Error('Presale end time is not in the future.');
+  const preSetup = JSON.parse(String(preRow.txs_json)) as Record<string, string>;
+  const preFeeTx = await rpcTx(preSetup.feePayment);
+  const preFeeMeta = preFeeTx.meta as { TransactionResult?: string } | undefined;
+  if (
+    preFeeTx.TransactionType !== 'Payment' ||
+    preFeeTx.Account !== botAddress ||
+    preFeeTx.Destination !== token.fee_address ||
+    String(preFeeTx.Amount) !== '2000000' ||
+    preFeeMeta?.TransactionResult !== 'tesSUCCESS' ||
+    preFeeTx.validated !== true
+  ) {
+    throw new Error('Presale service fee is not a validated 2 XRP payment to the fee wallet.');
+  }
+  const preLiveAlert = await waitForMessage(
+    'presale live group alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale live: $BOTPRE'),
+    presaleMark,
+  );
+  assertIncludes('Presale live group alert', preLiveAlert.text, [
+    'Live — contributions are open',
+    'Goal: <b>20 XRP</b> · Soft cap: 10 XRP',
+    'Dev: <b>20%</b> · locked 2 weeks after launch',
+    'Presale investors: <b>40%</b> · AMM pool: <b>40%</b>',
+    `Issuer: <code>${preRow.issuer}</code>`,
+    `Escrow: <code>${preRow.escrow}</code>`,
+    'Contribute in',
+  ]);
+  console.log('PASS presale created from the bot: 2 XRP fee paid, escrow live, group alert posted.');
+
+  /* 12b. Contributors: TRADER sends 5 XRP (25%) and 5 XRP (50%); TRADER2 sends 10 XRP (100%) */
+  from = mark();
+  await userTextAs(TRADER_ID, '/presales');
+  const preList = await waitForMessage('presales list', (m) => m.chat_id === TRADER_ID && m.text.includes('Presales on Testnet'), from);
+  assertIncludes('Presales list', preList.text, [
+    'Total XRP raised in presales: <b>0 XRP</b>',
+    'Projects launched with presales: <b>0</b>',
+    'Live presales: <b>1</b>',
+    '$BOTPRE — Ember Presale Token',
+  ]);
+  const preListButton = findButton(preList, `presale:view:${presaleId}`);
+  if (!preListButton || !preListButton.text.includes('$BOTPRE')) throw new Error('/presales has no button for the live presale.');
+
+  from = mark();
+  await userTextAs(TRADER_ID, '/lock');
+  await waitForMessage('trader keys locked', (m) => m.chat_id === TRADER_ID && m.text.includes('Keys locked'), from);
+  from = mark();
+  await clickAs(TRADER_ID, `presale:view:${presaleId}`, preList.message_id);
+  const preDetail = await waitForMessage(
+    'presale detail',
+    (m) =>
+      m.chat_id === TRADER_ID &&
+      m.text.includes('<b>$BOTPRE — Ember Presale Token</b>') &&
+      m.text.includes('Raised: <b>0 XRP</b> of 20 XRP goal (0%)'),
+    from,
+  );
+  if (!findButton(preDetail, `presale:contribute:${presaleId}`)) throw new Error('Presale detail has no Contribute button.');
+  from = mark();
+  await clickAs(TRADER_ID, `presale:contribute:${presaleId}`, preDetail.message_id);
+  await waitForMessage('contribute unlock prompt', (m) => m.chat_id === TRADER_ID && m.text.includes('Unlock your wallet'), from);
+  from = mark();
+  await userTextAs(TRADER_ID, traderPhrase);
+  await waitForMessage(
+    'contribute amount prompt',
+    (m) => m.chat_id === TRADER_ID && m.text.includes('<b>Contribute to $BOTPRE</b>') && m.text.includes('Room left: <b>20 XRP</b>'),
+    from,
+  );
+  from = mark();
+  await userTextAs(TRADER_ID, '5');
+  const contrib1 = await waitForMessage('contribution 25%', (m) => m.chat_id === TRADER_ID && m.text.includes('<b>Contribution confirmed: $BOTPRE</b>'), from, 60_000);
+  assertIncludes('First contribution', contrib1.text, [
+    'Sent: <b>5 XRP</b>',
+    'Trust line opened for the token',
+    'Presale raised: <b>5 / 20 XRP</b> (25%)',
+    'Your total contribution: <b>5 XRP</b>',
+  ]);
+  const alert25 = await waitForMessage(
+    'presale 25% group alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale 25% filled: $BOTPRE'),
+    presaleMark,
+  );
+  assertIncludes('25% group alert', alert25.text, ['25% of the goal raised', 'Raised: <b>5 XRP</b> (25%)', 'Token goes live:']);
+
+  from = mark();
+  await clickAs(TRADER_ID, `presale:view:${presaleId}`, contrib1.message_id);
+  const preDetail2 = await waitForMessage(
+    'presale detail after 5 XRP',
+    (m) =>
+      m.chat_id === TRADER_ID &&
+      m.text.includes('Raised: <b>5 XRP</b> of 20 XRP goal (25%)') &&
+      m.text.includes('Your contribution: <b>5 XRP</b>'),
+    from,
+  );
+  from = mark();
+  await clickAs(TRADER_ID, `presale:contribute:${presaleId}`, preDetail2.message_id);
+  await waitForMessage(
+    'contribute amount prompt 2',
+    (m) => m.chat_id === TRADER_ID && m.text.includes('<b>Contribute to $BOTPRE</b>') && m.text.includes('Room left: <b>15 XRP</b>'),
+    from,
+  );
+  from = mark();
+  await userTextAs(TRADER_ID, '5');
+  const contrib2 = await waitForMessage('contribution 50%', (m) => m.chat_id === TRADER_ID && m.text.includes('<b>Contribution confirmed: $BOTPRE</b>'), from, 60_000);
+  assertIncludes('Second contribution', contrib2.text, ['Presale raised: <b>10 / 20 XRP</b> (50%)', 'Your total contribution: <b>10 XRP</b>']);
+  const alert50 = await waitForMessage(
+    'presale 50% group alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale 50% filled: $BOTPRE'),
+    presaleMark,
+  );
+  assertIncludes('50% group alert', alert50.text, ['50% of the goal raised', 'Raised: <b>10 XRP</b> (50%)']);
+  console.log('PASS two bot contributions from the same wallet raised 10 XRP; 25% and 50% group alerts posted.');
+
+  from = mark();
+  await userTextAs(TRADER2_ID, '/start');
+  const trader2Start = await waitForMessage('trader2 start', (m) => m.chat_id === TRADER2_ID && m.text.includes('Ember on XRPL'), from);
+  from = mark();
+  await clickAs(TRADER2_ID, 'menu:wallet', trader2Start.message_id);
+  const trader2WalletMsg = await waitForMessage('trader2 wallet', (m) => m.chat_id === TRADER2_ID && m.text.includes('Wallet created'), from);
+  const trader2Phrase = /12-word phrase:\s*<code>([a-z ]+)<\/code>/i.exec(trader2WalletMsg.text)?.[1]?.trim();
+  if (!trader2Phrase) throw new Error('Trader2 wallet message has no 12-word phrase.');
+  const trader2Wallet = Wallet.fromMnemonic(trader2Phrase);
+  const trader2Client = new Client(TESTNET_WSS);
+  await trader2Client.connect();
+  try {
+    await trader2Client.fundWallet(trader2Wallet);
+  } finally {
+    await trader2Client.disconnect();
+  }
+  from = mark();
+  await userTextAs(TRADER2_ID, '/presales');
+  const preList2 = await waitForMessage(
+    'presales list for trader2',
+    (m) =>
+      m.chat_id === TRADER2_ID &&
+      m.text.includes('Presales on Testnet') &&
+      m.text.includes('$BOTPRE — Ember Presale Token') &&
+      m.text.includes('10 / 20 XRP (50%)'),
+    from,
+  );
+  from = mark();
+  await clickAs(TRADER2_ID, `presale:view:${presaleId}`, preList2.message_id);
+  const preDetail3 = await waitForMessage(
+    'presale detail for trader2',
+    (m) => m.chat_id === TRADER2_ID && m.text.includes('<b>$BOTPRE — Ember Presale Token</b>'),
+    from,
+  );
+  from = mark();
+  await clickAs(TRADER2_ID, `presale:contribute:${presaleId}`, preDetail3.message_id);
+  await waitForMessage(
+    'contribute amount prompt for trader2',
+    (m) => m.chat_id === TRADER2_ID && m.text.includes('<b>Contribute to $BOTPRE</b>') && m.text.includes('Room left: <b>10 XRP</b>'),
+    from,
+  );
+  from = mark();
+  await userTextAs(TRADER2_ID, '10');
+  const contrib3 = await waitForMessage('contribution 100%', (m) => m.chat_id === TRADER2_ID && m.text.includes('<b>Contribution confirmed: $BOTPRE</b>'), from, 60_000);
+  assertIncludes('Filling contribution', contrib3.text, [
+    'Sent: <b>10 XRP</b>',
+    'Presale raised: <b>20 / 20 XRP</b> (100%)',
+    'The presale is full. The token goes live at',
+  ]);
+  const alert100 = await waitForMessage(
+    'presale 100% group alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale 100% filled: $BOTPRE'),
+    presaleMark,
+  );
+  assertIncludes('100% group alert', alert100.text, ['100% of the goal raised', 'Raised: <b>20 XRP</b> (100%)', 'Token goes live:']);
+
+  db = new DatabaseSync(DB_PATH);
+  preRow = db.prepare('SELECT * FROM presales WHERE id = ?').get(presaleId) as Record<string, string | number | null>;
+  if (preRow.status !== 'filled') throw new Error(`Presale should be filled, got ${preRow.status}.`);
+  if (Number(preRow.raised_drops) !== 20_000_000) throw new Error('Filled presale raised amount is wrong.');
+  if (Number(preRow.ends_at) !== Number(preRow.filled_at)) throw new Error('Early fill did not close the presale at the fill time.');
+  const filledAt = Number(preRow.filled_at);
+  if (Number(preRow.launch_at) !== filledAt + 3600) throw new Error('Launch time is not 1 hour after the fill time.');
+  if (String(preRow.milestones) !== '25,50,100') throw new Error(`Milestones are wrong: ${preRow.milestones}`);
+  console.log('PASS the goal closed the presale early; 25%, 50% and 100% alerts posted; launch is set 1 hour later.');
+
+  /* 12c. Launch: move the launch time to the past so the monitor launches now */
+  const escrowLaunchAt = filledAt - 10;
+  db.prepare('UPDATE presales SET launch_at = ? WHERE id = ?').run(String(escrowLaunchAt), presaleId);
+  const launchAlert = await waitForMessage(
+    'presale launched group alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale launched: $BOTPRE'),
+    presaleMark,
+    180_000,
+  );
+  assertIncludes('Launched group alert', launchAlert.text, [
+    'Live on the AMM — trading is open',
+    'Pool liquidity: <b>20 XRP</b>',
+    'Raised: <b>20 XRP</b> (100%)',
+  ]);
+
+  db = new DatabaseSync(DB_PATH);
+  preRow = db.prepare('SELECT * FROM presales WHERE id = ?').get(presaleId) as Record<string, string | number | null>;
+  if (preRow.status !== 'launched' || !preRow.token_id || !preRow.amm_create_hash) {
+    throw new Error(`Presale did not reach launched: ${preRow.status} ${preRow.error ?? ''}`);
+  }
+  const preToken = db.prepare('SELECT * FROM tokens WHERE id = ?').get(String(preRow.token_id)) as Record<string, string | number> | undefined;
+  if (!preToken) throw new Error('Presale token is not in the registry.');
+  if (
+    preToken.source !== 'presale' ||
+    Number(preToken.fee_percent) !== 0 ||
+    String(preToken.fee_xrp) !== '2' ||
+    preToken.owner !== botAddress ||
+    Number(preToken.pool_percent) !== 40 ||
+    String(preToken.liquidity_xrp) !== '20'
+  ) {
+    throw new Error('Presale token registry row is wrong.');
+  }
+  const issuerInfo = await rpcRequest('account_info', [{ account: String(preRow.issuer), ledger_index: 'validated' }]);
+  const issuerData = issuerInfo.account_data as { Flags?: number; RegularKey?: string } | undefined;
+  const poolInfo = await rpcRequest('account_info', [{ account: String(preRow.escrow), ledger_index: 'validated' }]);
+  const poolData = poolInfo.account_data as { Flags?: number; RegularKey?: string } | undefined;
+  for (const [label, data] of [['issuer', issuerData], ['pool', poolData]] as const) {
+    if (!data || (Number(data.Flags ?? 0) & 0x00100000) === 0 || data.RegularKey !== BLACKHOLE) {
+      throw new Error(`Presale ${label} keys are not blackholed on-chain.`);
+    }
+  }
+  const ammInfo = await rpcRequest('amm_info', [
+    { asset: { currency: 'XRP' }, asset2: { currency: String(preRow.currency_code), issuer: String(preRow.issuer) } },
+  ]);
+  const amm = ammInfo.amm as { amount?: string; amount2?: { value?: string } } | undefined;
+  if (amm?.amount !== '20000000' || amm?.amount2?.value !== '40000000') {
+    throw new Error(`Presale AMM pool is wrong: ${JSON.stringify(amm)}`);
+  }
+  for (const [label, address] of [['trader', traderWallet.address], ['trader2', trader2Wallet.address]] as const) {
+    let held = 0;
+    for (let i = 0; i < 20; i += 1) {
+      held = await readLineBalance(address, String(preRow.issuer), String(preRow.currency_code));
+      if (held === 20_000_000) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (held !== 20_000_000) throw new Error(`Presale investor ${label} holds ${held} tokens, expected 20000000.`);
+  }
+  const preEscrow = db.prepare('SELECT * FROM dev_escrows WHERE token_id = ?').get(String(preRow.token_id)) as
+    | Record<string, string | number>
+    | undefined;
+  if (!preEscrow || preEscrow.status !== 'pending' || preEscrow.owner !== preRow.escrow || preEscrow.destination !== botAddress) {
+    throw new Error('Presale dev escrow row is missing or has the wrong owner or destination.');
+  }
+  if (Number(preEscrow.amount) !== 20_000_000) throw new Error('Presale dev escrow amount is not 20% of supply.');
+  if (Number(preEscrow.finish_after) !== escrowLaunchAt + 14 * 86400) {
+    throw new Error('Presale dev escrow release time is not 2 weeks after launch.');
+  }
+  console.log('PASS presale launched: 20 XRP AMM pool, 2 investors hold 20,000,000 tokens each, dev tokens escrowed for 2 weeks, issuer and pool keys burned.');
+
+  from = mark();
+  await userText('/presales');
+  const preStatsMsg = await waitForMessage('presales stats after launch', (m) => m.chat_id === USER_ID && m.text.includes('Presales on Testnet'), from);
+  assertIncludes('Presales stats after launch', preStatsMsg.text, [
+    'Total XRP raised in presales: <b>20 XRP</b>',
+    'Projects launched with presales: <b>1</b>',
+    'Live presales: <b>0</b>',
+    '20 / 20 XRP (100%) · live on AMM',
+  ]);
+  console.log('PASS /presales shows 20 XRP raised, 1 launched presale and the token live on the AMM.');
+
+  /* 12d. Refund path: a second presale misses its soft cap and refunds the contribution */
+  await ensureDevSpendable(BigInt(12_000_000));
+  from = mark();
+  await userText('/launch');
+  const rfMode = await waitForMessage('refund presale mode', (m) => m.text.includes('Choose how you want to launch'), from);
+  await click('launch:mode:presale', rfMode.message_id);
+  await waitForMessage('refund presale step 1', (m) => m.text.includes('Presale step 1'), from);
+  await userText('Ember Refund Token');
+  await waitForMessage('refund presale step 2', (m) => m.text.includes('Step 2 of 12'), from);
+  await userText('BOTRFN');
+  const rfDesc = await waitForMessage('refund presale step 3', (m) => m.text.includes('Step 3 of 12'), from);
+  from = mark();
+  await click('flow:skip:description', rfDesc.message_id);
+  const rfSupply = await waitForMessage('refund presale step 4', (m) => m.text.includes('Presale step 4'), from);
+  from = mark();
+  await click('flow:supply:100000000', rfSupply.message_id);
+  const rfDev = await waitForMessage('refund presale step 5', (m) => m.text.includes('Presale step 5'), from);
+  from = mark();
+  await click('flow:dev:10', rfDev.message_id);
+  await waitForMessage('refund presale goal', (m) => m.text.includes('Presale step 6'), from);
+  await userText('20');
+  const rfSoftCap = await waitForMessage('refund presale soft cap', (m) => m.text.includes('Presale step 7'), from);
+  from = mark();
+  await click('presale:softcap:goal', rfSoftCap.message_id);
+  await waitForMessage('refund presale duration', (m) => m.text.includes('Presale step 8'), from);
+  await userText('1');
+  const rfLock = await waitForMessage('refund presale lock', (m) => m.text.includes('Presale step 9'), from);
+  from = mark();
+  await click('presale:lock:30', rfLock.message_id);
+  const rfLogo = await waitForMessage('refund presale logo', (m) => m.text.includes('Presale step 10'), from);
+  from = mark();
+  await click('flow:skip:logo', rfLogo.message_id);
+  const rfWeb = await waitForMessage('refund presale website', (m) => m.text.includes('Presale step 11'), from);
+  from = mark();
+  await click('flow:skip:website', rfWeb.message_id);
+  const rfTw = await waitForMessage('refund presale twitter', (m) => m.text.includes('Presale step 12'), from);
+  from = mark();
+  await click('flow:skip:twitter', rfTw.message_id);
+  const rfTg = await waitForMessage('refund presale telegram', (m) => m.text.includes('Presale step 13'), from);
+  from = mark();
+  await click('flow:skip:telegram', rfTg.message_id);
+  const rfConfirm = await waitForMessage('refund presale confirm', (m) => m.text.includes('Final check: create the $BOTRFN presale?'), from);
+  assertIncludes('Refund presale confirm', rfConfirm.text, [
+    'Dev allocation: <b>10%</b> · 10,000,000 BOTRFN',
+    'Dev lock: <b>1 month</b> after the token goes live',
+    'Presale investors: <b>45%</b> · 45,000,000 BOTRFN',
+    'AMM pool: <b>45%</b> · 45,000,000 BOTRFN',
+    'Soft cap: <b>20 XRP</b>',
+    'Presale duration: <b>1 hour</b>',
+  ]);
+  from = mark();
+  await click('presale:confirm', rfConfirm.message_id);
+  await waitForMessage('refund presale live', (m) => m.text.includes('<b>Presale live: $BOTRFN</b>'), from, 150_000);
+  await waitForMessage(
+    'refund presale live alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale live: $BOTRFN'),
+    presaleMark,
+  );
+  db = new DatabaseSync(DB_PATH);
+  const rfRow = db.prepare("SELECT * FROM presales WHERE ticker = 'BOTRFN'").get() as Record<string, string | number | null> | undefined;
+  if (!rfRow || rfRow.status !== 'live') throw new Error('Refund presale was not saved as live.');
+  const refundId = String(rfRow.id);
+
+  from = mark();
+  await userTextAs(TRADER2_ID, '/presales');
+  const rfList = await waitForMessage(
+    'presales list for refund presale',
+    (m) => m.chat_id === TRADER2_ID && m.text.includes('$BOTRFN — Ember Refund Token'),
+    from,
+  );
+  from = mark();
+  await clickAs(TRADER2_ID, `presale:view:${refundId}`, rfList.message_id);
+  const rfDetail = await waitForMessage(
+    'refund presale detail',
+    (m) => m.chat_id === TRADER2_ID && m.text.includes('<b>$BOTRFN — Ember Refund Token</b>'),
+    from,
+  );
+  from = mark();
+  await clickAs(TRADER2_ID, `presale:contribute:${refundId}`, rfDetail.message_id);
+  await waitForMessage('refund contribute prompt', (m) => m.chat_id === TRADER2_ID && m.text.includes('<b>Contribute to $BOTRFN</b>'), from);
+  from = mark();
+  await userTextAs(TRADER2_ID, '5');
+  const rfContrib = await waitForMessage('refund contribution', (m) => m.chat_id === TRADER2_ID && m.text.includes('<b>Contribution confirmed: $BOTRFN</b>'), from, 60_000);
+  assertIncludes('Refund presale contribution', rfContrib.text, ['Sent: <b>5 XRP</b>', 'Presale raised: <b>5 / 20 XRP</b> (25%)']);
+  await waitForMessage(
+    'refund presale 25% alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale 25% filled: $BOTRFN'),
+    presaleMark,
+  );
+
+  const balanceBeforeRefund = await balanceOf(trader2Wallet.address);
+  db.prepare('UPDATE presales SET ends_at = ? WHERE id = ?').run(String(Math.floor(Date.now() / 1000) - 5), refundId);
+  const refundAlert = await waitForMessage(
+    'presale refunded group alert',
+    (m) => m.chat_id === '@emberlaunchpad' && m.text.includes('Presale failed: $BOTRFN'),
+    presaleMark,
+    120_000,
+  );
+  assertIncludes('Refunded group alert', refundAlert.text, [
+    'Soft cap not met — all XRP was sent back to contributors',
+    'Raised: <b>5 XRP</b> (25%)',
+  ]);
+
+  db = new DatabaseSync(DB_PATH);
+  const rfAfter = db.prepare('SELECT * FROM presales WHERE id = ?').get(refundId) as Record<string, string | number | null>;
+  if (rfAfter.status !== 'refunded') throw new Error(`Presale should be refunded, got ${rfAfter.status}.`);
+  const rfContribs = db.prepare('SELECT * FROM presale_contributions WHERE presale_id = ?').all(refundId) as Array<Record<string, string | null>>;
+  if (rfContribs.length !== 1 || rfContribs[0].status !== 'refunded' || !rfContribs[0].refund_tx_hash) {
+    throw new Error('Contribution was not marked refunded with a transaction hash.');
+  }
+  const refundTx = await rpcTx(String(rfContribs[0].refund_tx_hash));
+  const refundMeta = refundTx.meta as { TransactionResult?: string } | undefined;
+  if (
+    refundTx.TransactionType !== 'Payment' ||
+    refundTx.Account !== rfAfter.escrow ||
+    refundTx.Destination !== trader2Wallet.address ||
+    String(refundTx.Amount) !== '5000000' ||
+    refundMeta?.TransactionResult !== 'tesSUCCESS' ||
+    refundTx.validated !== true
+  ) {
+    throw new Error('Refund is not a validated 5 XRP payment from the presale escrow to the contributor.');
+  }
+  let refundDelta = 0;
+  for (let i = 0; i < 20; i += 1) {
+    refundDelta = Number((await balanceOf(trader2Wallet.address)) - balanceBeforeRefund);
+    if (refundDelta === 5_000_000) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  if (refundDelta !== 5_000_000) throw new Error(`Contributor balance changed by ${refundDelta} drops after the refund, expected 5000000.`);
+
+  from = mark();
+  await userTextAs(TRADER_ID, '/presales');
+  const finalStats = await waitForMessage(
+    'presales stats after refund',
+    (m) => m.chat_id === TRADER_ID && m.text.includes('Presales on Testnet'),
+    from,
+  );
+  assertIncludes('Presales stats after refund', finalStats.text, [
+    'Total XRP raised in presales: <b>20 XRP</b>',
+    'Projects launched with presales: <b>1</b>',
+    'Live presales: <b>0</b>',
+    '$BOTPRE — Ember Presale Token',
+    '20 / 20 XRP (100%) · live on AMM',
+  ]);
+  if (finalStats.text.includes('$BOTRFN')) throw new Error('Refunded presale should not show in the active list.');
+  console.log('PASS missed soft cap refunded 5 XRP to the contributor wallet, posted the refund alert, and stats exclude the refunded XRP.');
 
   console.log('\nPASS: Telegram bot smoke test completed.');
 }

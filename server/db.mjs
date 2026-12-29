@@ -226,6 +226,80 @@ db.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_external_token_aliases_token_id ON external_token_aliases(token_id);
+
+  CREATE TABLE IF NOT EXISTS presales (
+    id TEXT PRIMARY KEY,
+    network TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    telegram_user_id TEXT,
+    issuer TEXT NOT NULL,
+    escrow TEXT NOT NULL,
+    currency_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    logo_url TEXT,
+    website TEXT,
+    twitter TEXT,
+    telegram TEXT,
+    supply TEXT NOT NULL,
+    dev_percent INTEGER NOT NULL DEFAULT 0,
+    investor_percent INTEGER NOT NULL,
+    lp_percent INTEGER NOT NULL,
+    dev_tokens TEXT NOT NULL DEFAULT '0',
+    investor_tokens TEXT NOT NULL DEFAULT '0',
+    lp_tokens TEXT NOT NULL DEFAULT '0',
+    goal_drops TEXT NOT NULL,
+    soft_cap_drops TEXT NOT NULL,
+    raised_drops TEXT NOT NULL DEFAULT '0',
+    duration_hours INTEGER NOT NULL,
+    dev_lock_days INTEGER NOT NULL,
+    trading_fee INTEGER NOT NULL DEFAULT 300,
+    starts_at INTEGER,
+    ends_at INTEGER,
+    launch_at INTEGER,
+    status TEXT NOT NULL DEFAULT 'draft',
+    milestones TEXT NOT NULL DEFAULT '',
+    fee_drops TEXT NOT NULL DEFAULT '0',
+    fee_address TEXT,
+    fee_tx_hash TEXT,
+    txs_json TEXT NOT NULL DEFAULT '{}',
+    funding_json TEXT NOT NULL DEFAULT '{}',
+    issuer_seed_enc TEXT NOT NULL,
+    escrow_seed_enc TEXT NOT NULL,
+    amm_create_hash TEXT,
+    token_id TEXT,
+    error TEXT,
+    filled_at INTEGER,
+    launched_at INTEGER,
+    refunded_at INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_presales_network_created ON presales(network, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_presales_status ON presales(status);
+
+  CREATE TABLE IF NOT EXISTS presale_contributions (
+    id TEXT PRIMARY KEY,
+    presale_id TEXT NOT NULL,
+    network TEXT NOT NULL,
+    telegram_user_id TEXT,
+    address TEXT NOT NULL,
+    drops TEXT NOT NULL,
+    tokens TEXT,
+    status TEXT NOT NULL DEFAULT 'confirmed',
+    trust_tx_hash TEXT,
+    contribute_tx_hash TEXT,
+    token_tx_hash TEXT,
+    token_error TEXT,
+    token_failures INTEGER NOT NULL DEFAULT 0,
+    refund_tx_hash TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_presale_contrib_presale ON presale_contributions(presale_id);
+  CREATE INDEX IF NOT EXISTS idx_presale_contrib_user ON presale_contributions(telegram_user_id, network);
 `);
 
 function ensureColumn(table, name, ddl) {
@@ -251,7 +325,10 @@ ensureColumn('tokens', 'pool_seed_enc', 'TEXT');
 ensureColumn('assets', 'telegram_file_id', 'TEXT');
 ensureColumn('dev_escrows', 'notified_at', 'TEXT');
 ensureColumn('dev_escrows', 'begin_at', 'INTEGER NOT NULL DEFAULT 0');
+// Presale dev escrows are created by the issuer and sent to the dev wallet.
+ensureColumn('dev_escrows', 'destination', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('bot_wallets', 'protected_seed', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('presales', 'funding_json', "TEXT NOT NULL DEFAULT '{}'");
 
 // Older databases had one global sniper wallet per network, with no owner.
 if (!db.prepare('PRAGMA table_info(sniper_wallets)').all().some((column) => column.name === 'telegram_user_id')) {
@@ -421,6 +498,22 @@ export function updateTokenMeta(network, issuer, meta, updatedAt) {
     issuer,
   );
   return getToken(network, issuer);
+}
+
+export function updateTokenLaunchInfo(id, { txs, ammCreateHash, lpTokenCurrency, lpTokenIssuer }) {
+  const current = db.prepare('SELECT * FROM tokens WHERE id = ?').get(id);
+  if (!current) return null;
+  db.prepare(
+    'UPDATE tokens SET txs_json = ?, amm_create_hash = ?, lp_token_currency = ?, lp_token_issuer = ?, updated_at = ? WHERE id = ?',
+  ).run(
+    JSON.stringify(txs ?? {}),
+    ammCreateHash ?? current.amm_create_hash,
+    lpTokenCurrency ?? current.lp_token_currency,
+    lpTokenIssuer ?? current.lp_token_issuer,
+    new Date().toISOString(),
+    id,
+  );
+  return getTokenById(id);
 }
 
 /* ---------- Assets ---------- */
@@ -675,15 +768,16 @@ export function insertDevEscrow(escrow) {
   const now = escrow.createdAt ?? new Date().toISOString();
   db.prepare(
     `INSERT INTO dev_escrows (
-      id, network, token_id, telegram_user_id, owner, issuer, currency_code, ticker, amount,
+      id, network, token_id, telegram_user_id, owner, destination, issuer, currency_code, ticker, amount,
       finish_after, cancel_after, begin_at, sequence, create_tx_hash, status, finish_tx_hash, error, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     escrow.id,
     escrow.network,
     escrow.tokenId ?? null,
     escrow.telegramUserId ?? null,
     escrow.owner,
+    escrow.destination ?? escrow.owner,
     escrow.issuer,
     escrow.currencyCode,
     escrow.ticker ?? null,
@@ -719,9 +813,13 @@ export function listDevEscrowsByUser(telegramUserId, network) {
 export function listEscrowsByOwner(owner, network) {
   return network
     ? db
-        .prepare('SELECT * FROM dev_escrows WHERE owner = ? AND network = ? ORDER BY created_at DESC LIMIT 100')
-        .all(owner, network)
-    : db.prepare('SELECT * FROM dev_escrows WHERE owner = ? ORDER BY created_at DESC LIMIT 100').all(owner);
+        .prepare(
+          "SELECT * FROM dev_escrows WHERE (owner = ? OR destination = ?) AND network = ? ORDER BY created_at DESC LIMIT 100",
+        )
+        .all(owner, owner, network)
+    : db
+        .prepare('SELECT * FROM dev_escrows WHERE owner = ? OR destination = ? ORDER BY created_at DESC LIMIT 100')
+        .all(owner, owner);
 }
 
 export function listPendingDevEscrows() {
@@ -807,6 +905,297 @@ export function updateDevClaim(id, fields, updatedAt) {
     id,
   );
   return getDevClaim(id);
+}
+
+/* ---------- Presales (resale launches) ---------- */
+
+const PRESALE_COLUMNS = [
+  'owner',
+  'telegram_user_id',
+  'status',
+  'raised_drops',
+  'starts_at',
+  'ends_at',
+  'launch_at',
+  'milestones',
+  'fee_tx_hash',
+  'txs_json',
+  'amm_create_hash',
+  'token_id',
+  'error',
+  'filled_at',
+  'launched_at',
+  'refunded_at',
+  'updated_at',
+];
+
+const PRESALE_CONTRIB_COLUMNS = [
+  'tokens',
+  'status',
+  'trust_tx_hash',
+  'contribute_tx_hash',
+  'token_tx_hash',
+  'token_error',
+  'token_failures',
+  'refund_tx_hash',
+  'error',
+  'updated_at',
+];
+
+export function rowToPresale(row) {
+  if (!row) return null;
+  let txs = {};
+  let funding = {};
+  try {
+    txs = JSON.parse(row.txs_json || '{}');
+  } catch {
+    txs = {};
+  }
+  try {
+    funding = JSON.parse(row.funding_json || '{}');
+  } catch {
+    funding = {};
+  }
+  return {
+    id: row.id,
+    network: row.network,
+    owner: row.owner,
+    telegramUserId: row.telegram_user_id ?? null,
+    issuer: row.issuer,
+    escrow: row.escrow,
+    currencyCode: row.currency_code,
+    name: row.name,
+    ticker: row.ticker,
+    description: row.description ?? '',
+    logoUrl: row.logo_url ?? null,
+    website: row.website ?? null,
+    twitter: row.twitter ?? null,
+    telegram: row.telegram ?? null,
+    supply: row.supply,
+    devPercent: Number(row.dev_percent ?? 0),
+    investorPercent: Number(row.investor_percent ?? 0),
+    lpPercent: Number(row.lp_percent ?? 0),
+    devTokens: row.dev_tokens ?? '0',
+    investorTokens: row.investor_tokens ?? '0',
+    lpTokens: row.lp_tokens ?? '0',
+    goalDrops: row.goal_drops,
+    softCapDrops: row.soft_cap_drops,
+    raisedDrops: row.raised_drops ?? '0',
+    durationHours: Number(row.duration_hours),
+    devLockDays: Number(row.dev_lock_days),
+    tradingFee: Number(row.trading_fee ?? 300),
+    startsAt: row.starts_at == null ? null : Number(row.starts_at),
+    endsAt: row.ends_at == null ? null : Number(row.ends_at),
+    launchAt: row.launch_at == null ? null : Number(row.launch_at),
+    status: row.status,
+    milestones: row.milestones ?? '',
+    feeDrops: row.fee_drops ?? '0',
+    feeAddress: row.fee_address ?? null,
+    feeTxHash: row.fee_tx_hash ?? null,
+    txs,
+    funding,
+    issuerSeedEnc: row.issuer_seed_enc,
+    escrowSeedEnc: row.escrow_seed_enc,
+    ammCreateHash: row.amm_create_hash ?? null,
+    tokenId: row.token_id ?? null,
+    error: row.error ?? null,
+    filledAt: row.filled_at == null ? null : Number(row.filled_at),
+    launchedAt: row.launched_at == null ? null : Number(row.launched_at),
+    refundedAt: row.refunded_at == null ? null : Number(row.refunded_at),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function insertPresale(presale) {
+  const now = presale.createdAt ?? new Date().toISOString();
+  db.prepare(
+    `INSERT INTO presales (
+      id, network, owner, telegram_user_id, issuer, escrow, currency_code, name, ticker, description,
+      logo_url, website, twitter, telegram, supply, dev_percent, investor_percent, lp_percent,
+      dev_tokens, investor_tokens, lp_tokens, goal_drops, soft_cap_drops, raised_drops,
+      duration_hours, dev_lock_days, trading_fee, starts_at, ends_at, launch_at, status, milestones,
+      fee_drops, fee_address, fee_tx_hash, txs_json, funding_json, issuer_seed_enc, escrow_seed_enc,
+      amm_create_hash, token_id, error, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    presale.id,
+    presale.network,
+    presale.owner,
+    presale.telegramUserId ?? null,
+    presale.issuer,
+    presale.escrow,
+    presale.currencyCode,
+    presale.name,
+    presale.ticker,
+    presale.description ?? '',
+    presale.logoUrl ?? null,
+    presale.website ?? null,
+    presale.twitter ?? null,
+    presale.telegram ?? null,
+    presale.supply,
+    Number(presale.devPercent ?? 0),
+    Number(presale.investorPercent),
+    Number(presale.lpPercent),
+    presale.devTokens ?? '0',
+    presale.investorTokens ?? '0',
+    presale.lpTokens ?? '0',
+    String(presale.goalDrops),
+    String(presale.softCapDrops),
+    String(presale.raisedDrops ?? '0'),
+    Number(presale.durationHours),
+    Number(presale.devLockDays),
+    Number(presale.tradingFee ?? 300),
+    presale.startsAt ?? null,
+    presale.endsAt ?? null,
+    presale.launchAt ?? null,
+    presale.status ?? 'draft',
+    presale.milestones ?? '',
+    String(presale.feeDrops ?? '0'),
+    presale.feeAddress ?? null,
+    presale.feeTxHash ?? null,
+    JSON.stringify(presale.txs ?? {}),
+    JSON.stringify(presale.funding ?? {}),
+    presale.issuerSeedEnc,
+    presale.escrowSeedEnc,
+    presale.ammCreateHash ?? null,
+    presale.tokenId ?? null,
+    presale.error ?? null,
+    presale.createdAt ?? now,
+    presale.updatedAt ?? now,
+  );
+  return getPresale(presale.id);
+}
+
+export function getPresale(id) {
+  return rowToPresale(db.prepare('SELECT * FROM presales WHERE id = ?').get(id));
+}
+
+export function updatePresale(id, fields) {
+  const current = getPresale(id);
+  if (!current) return null;
+  const keys = Object.keys(fields).filter((key) => PRESALE_COLUMNS.includes(key));
+  if (!keys.length) return current;
+  const assignments = keys.map((key) => `${key} = ?`).join(', ');
+  const values = keys.map((key) => {
+    const value = fields[key];
+    if (key === 'txs_json') return JSON.stringify(value ?? {});
+    return value === undefined ? null : value;
+  });
+  db.prepare(`UPDATE presales SET ${assignments}, updated_at = ? WHERE id = ?`).run(
+    ...values,
+    new Date().toISOString(),
+    id,
+  );
+  return getPresale(id);
+}
+
+export function listPresales({ network, statuses, includeDrafts = false, limit = 100 } = {}) {
+  const where = [];
+  const params = [];
+  if (network) {
+    where.push('network = ?');
+    params.push(network);
+  }
+  if (Array.isArray(statuses) && statuses.length) {
+    where.push(`status IN (${statuses.map(() => '?').join(', ')})`);
+    params.push(...statuses);
+  } else if (!includeDrafts) {
+    where.push("status != 'draft'");
+  }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = db
+    .prepare(`SELECT * FROM presales ${clause} ORDER BY created_at DESC LIMIT ?`)
+    .all(...params, Number(limit));
+  return rows.map(rowToPresale);
+}
+
+export function presaleStats(network) {
+  const row = network
+    ? db
+        .prepare(
+          `SELECT
+            COALESCE(SUM(CASE WHEN status IN ('live', 'filled', 'launching', 'launched') THEN CAST(raised_drops AS INTEGER) ELSE 0 END), 0) AS raised,
+            COALESCE(SUM(CASE WHEN status = 'launched' THEN 1 ELSE 0 END), 0) AS launched,
+            COALESCE(SUM(CASE WHEN status IN ('live', 'filled', 'launching') THEN 1 ELSE 0 END), 0) AS active,
+            COUNT(*) AS total
+           FROM presales WHERE network = ? AND status != 'draft'`,
+        )
+        .get(network)
+    : db
+        .prepare(
+          `SELECT
+            COALESCE(SUM(CASE WHEN status IN ('live', 'filled', 'launching', 'launched') THEN CAST(raised_drops AS INTEGER) ELSE 0 END), 0) AS raised,
+            COALESCE(SUM(CASE WHEN status = 'launched' THEN 1 ELSE 0 END), 0) AS launched,
+            COALESCE(SUM(CASE WHEN status IN ('live', 'filled', 'launching') THEN 1 ELSE 0 END), 0) AS active,
+            COUNT(*) AS total
+           FROM presales WHERE status != 'draft'`,
+        )
+        .get();
+  return {
+    xrpRaisedDrops: String(row?.raised ?? 0),
+    xrpRaised: (Number(row?.raised ?? 0) / 1_000_000).toString(),
+    presalesLaunched: Number(row?.launched ?? 0),
+    presalesActive: Number(row?.active ?? 0),
+    presalesTotal: Number(row?.total ?? 0),
+  };
+}
+
+export function insertPresaleContribution(contribution) {
+  const now = contribution.createdAt ?? new Date().toISOString();
+  db.prepare(
+    `INSERT INTO presale_contributions (
+      id, presale_id, network, telegram_user_id, address, drops, tokens, status,
+      trust_tx_hash, contribute_tx_hash, token_tx_hash, refund_tx_hash, error, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    contribution.id,
+    contribution.presaleId,
+    contribution.network,
+    contribution.telegramUserId ?? null,
+    contribution.address,
+    String(contribution.drops),
+    contribution.tokens ?? null,
+    contribution.status ?? 'confirmed',
+    contribution.trustTxHash ?? null,
+    contribution.contributeTxHash ?? null,
+    contribution.tokenTxHash ?? null,
+    contribution.refundTxHash ?? null,
+    contribution.error ?? null,
+    contribution.createdAt ?? now,
+    contribution.updatedAt ?? now,
+  );
+  return getPresaleContribution(contribution.id);
+}
+
+export function getPresaleContribution(id) {
+  return db.prepare('SELECT * FROM presale_contributions WHERE id = ?').get(id) ?? null;
+}
+
+export function listPresaleContributions(presaleId) {
+  return db
+    .prepare('SELECT * FROM presale_contributions WHERE presale_id = ? ORDER BY created_at ASC')
+    .all(presaleId);
+}
+
+export function listPresaleContributionsByUser(telegramUserId, network, limit = 50) {
+  return db
+    .prepare(
+      'SELECT * FROM presale_contributions WHERE telegram_user_id = ? AND network = ? ORDER BY created_at DESC LIMIT ?',
+    )
+    .all(String(telegramUserId), network, Number(limit));
+}
+
+export function updatePresaleContribution(id, fields) {
+  const keys = Object.keys(fields).filter((key) => PRESALE_CONTRIB_COLUMNS.includes(key));
+  if (!keys.length) return getPresaleContribution(id);
+  const assignments = keys.map((key) => `${key} = ?`).join(', ');
+  db.prepare(`UPDATE presale_contributions SET ${assignments}, updated_at = ? WHERE id = ?`).run(
+    ...keys.map((key) => (fields[key] === undefined ? null : fields[key])),
+    new Date().toISOString(),
+    id,
+  );
+  return getPresaleContribution(id);
 }
 
 /* ---------- Settings ---------- */

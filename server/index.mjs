@@ -19,6 +19,12 @@ import {
   tierMaxDevPercent,
   MIN_SUPPLY,
   MAX_SUPPLY,
+  PRESALE_FEE_DROPS,
+  PRESALE_GO_LIVE_DELAY_SECONDS,
+  PRESALE_LOCK_DAYS,
+  PRESALE_MAX_DEV_PERCENT,
+  PRESALE_MAX_DURATION_HOURS,
+  PRESALE_MIN_DURATION_HOURS,
 } from './config.mjs';
 import {
   listTokens,
@@ -35,7 +41,16 @@ import {
   getDevEscrow,
   updateDevEscrow,
   listEscrowsByOwner,
+  getPresale,
+  listPresales,
+  presaleStats,
 } from './db.mjs';
+import {
+  createPresaleDraft,
+  finishPresaleActivation,
+  presaleView,
+  verifyPresaleSetupTxs,
+} from './presale.mjs';
 import { issuerAllowsTokenEscrow, rippleToUnix, TOKEN_ESCROW_FLAG_MESSAGE } from './escrow.mjs';
 import { createNonce, verifyAuth, requireSession } from './auth.mjs';
 import {
@@ -76,7 +91,19 @@ app.get('/api/network/reserves', async (req, res) => {
 app.get('/api/fees', (req, res) => {
   const network = String(req.query.network ?? 'mainnet');
   if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
-  res.json({ ...getFeeInfo(network), launchDomain: LAUNCH_DOMAIN || null });
+  res.json({
+    ...getFeeInfo(network),
+    launchDomain: LAUNCH_DOMAIN || null,
+    presale: {
+      feeXrp: dropsToXrpString(PRESALE_FEE_DROPS),
+      feeDrops: PRESALE_FEE_DROPS.toString(),
+      maxDevPercent: PRESALE_MAX_DEV_PERCENT,
+      lockDays: PRESALE_LOCK_DAYS,
+      goLiveDelaySeconds: PRESALE_GO_LIVE_DELAY_SECONDS,
+      minDurationHours: PRESALE_MIN_DURATION_HOURS,
+      maxDurationHours: PRESALE_MAX_DURATION_HOURS,
+    },
+  });
 });
 
 app.get('/api/stats', (req, res) => {
@@ -85,6 +112,7 @@ app.get('/api/stats', (req, res) => {
   const tokens = listTokens(network);
   const liquidity = tokens.reduce((sum, token) => sum + Number(token.liquidityXrp || 0), 0);
   const fees = getFeeTotals(network);
+  const presale = presaleStats(network);
   res.json({
     network,
     tokensLaunched: tokens.length,
@@ -92,6 +120,12 @@ app.get('/api/stats', (req, res) => {
     feesEarnedDrops: fees.feeDrops,
     feesEarnedXrp: dropsToXrpString(fees.feeDrops),
     launchFeePercent: LAUNCH_FEE_PERCENT,
+    presaleXrpRaisedDrops: presale.xrpRaisedDrops,
+    presaleXrpRaised: dropsToXrpString(presale.xrpRaisedDrops),
+    presalesLaunched: presale.presalesLaunched,
+    presalesActive: presale.presalesActive,
+    presalesTotal: presale.presalesTotal,
+    presaleFeeXrp: dropsToXrpString(PRESALE_FEE_DROPS),
   });
 });
 
@@ -405,6 +439,7 @@ function escrowView(row) {
     id: row.id,
     network: row.network,
     owner: row.owner,
+    destination: row.destination || row.owner,
     issuer: row.issuer,
     currencyCode: row.currency_code,
     ticker: row.ticker,
@@ -520,6 +555,7 @@ app.post('/api/escrow', requireSession('escrow'), async (req, res) => {
     tokenId: token?.id ?? null,
     telegramUserId: null,
     owner: session.address,
+    destination: session.address,
     issuer: tx.Amount.issuer,
     currencyCode: tx.Amount.currency,
     ticker: typeof body.ticker === 'string' && body.ticker.trim() ? body.ticker.trim().toUpperCase().slice(0, 20) : issuedTicker(tx.Amount.currency),
@@ -542,7 +578,9 @@ app.post('/api/escrow/:id/claim', requireSession('escrow'), async (req, res) => 
   const row = getDevEscrow(id);
   if (!row) throw new ApiError(404, 'Escrow not found.');
   if (row.network !== req.session.network) throw new ApiError(403, 'Your escrow session is for a different network.');
-  if (row.owner !== req.session.address) throw new ApiError(403, 'Only the escrow owner can claim it.');
+  if (row.owner !== req.session.address && (row.destination || row.owner) !== req.session.address) {
+    throw new ApiError(403, 'Only the escrow owner can claim it.');
+  }
   if (row.status !== 'pending') throw new ApiError(409, `This escrow is already ${row.status}.`);
   if (!isValidHash(body.txHash)) throw new ApiError(400, 'Claim transaction hash is invalid.');
   let tx;
@@ -563,6 +601,90 @@ app.post('/api/escrow/:id/claim', requireSession('escrow'), async (req, res) => 
     new Date().toISOString(),
   );
   res.json({ escrow: escrowView(updated) });
+});
+
+/* ---------- Presales (resale launches) ---------- */
+
+function presaleSetupView(setup) {
+  return {
+    issuer: setup.issuer,
+    escrow: setup.escrow,
+    currencyCode: setup.currencyCode,
+    feeAddress: setup.feeAddress,
+    devTrustRequired: Boolean(setup.devTrustRequired),
+    launchDomain: setup.launchDomain ?? null,
+    issuerFundingDrops: setup.issuerFundingDrops,
+    escrowFundingDrops: setup.escrowFundingDrops,
+    devTrustReserveDrops: setup.devTrustReserveDrops,
+    feeBufferDrops: setup.feeBufferDrops,
+    feeDrops: setup.feeDrops,
+    totalDrops: setup.totalDrops,
+    reservesLive: Boolean(setup.reservesLive),
+  };
+}
+
+app.get('/api/presales', (req, res) => {
+  const { network } = req.query;
+  if (network !== undefined && !isNetwork(String(network))) throw new ApiError(400, 'Unknown network.');
+  const scope = network ? String(network) : undefined;
+  res.json({
+    presales: listPresales({ network: scope }).map(presaleView),
+    stats: presaleStats(scope),
+  });
+});
+
+app.get('/api/presales/stats', (req, res) => {
+  const { network } = req.query;
+  if (network !== undefined && !isNetwork(String(network))) throw new ApiError(400, 'Unknown network.');
+  res.json(presaleStats(network ? String(network) : undefined));
+});
+
+app.get('/api/presales/:id', (req, res) => {
+  const presale = getPresale(req.params.id);
+  if (!presale || presale.status === 'draft') throw new ApiError(404, 'Presale not found.');
+  res.json({ presale: presaleView(presale) });
+});
+
+app.post('/api/presales', requireSession('launch'), async (req, res) => {
+  const body = req.body ?? {};
+  if (!isNetwork(body.network)) throw new ApiError(400, 'Unknown network.');
+  if (body.network !== req.session.network) throw new ApiError(403, 'Your session is for a different network.');
+  if (body.owner !== undefined && body.owner !== req.session.address) {
+    throw new ApiError(403, 'Launcher wallet does not match the signed-in wallet.');
+  }
+  const logoUrl = typeof body.logoUrl === 'string' ? body.logoUrl : '';
+  if (logoUrl.startsWith('/api/assets/')) {
+    const assetId = logoUrl.slice('/api/assets/'.length);
+    if (!getAsset(assetId)) throw new ApiError(400, 'Uploaded logo was not found.');
+  }
+  try {
+    const draft = await createPresaleDraft({
+      ...body,
+      network: body.network,
+      owner: req.session.address,
+      telegramUserId: null,
+    });
+    res.status(201).json({ presale: presaleView(draft.presale), setup: presaleSetupView(draft.setup) });
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(400, error?.message ?? 'Could not create the presale.');
+  }
+});
+
+app.post('/api/presales/:id/activate', requireSession('launch'), async (req, res) => {
+  const presale = getPresale(req.params.id);
+  if (!presale) throw new ApiError(404, 'Presale not found.');
+  if (presale.network !== req.session.network) throw new ApiError(403, 'Your session is for a different network.');
+  if (presale.owner !== req.session.address) {
+    throw new ApiError(403, 'Only the wallet that created this presale can make it live.');
+  }
+  if (presale.status !== 'draft') {
+    res.json({ presale: presaleView(presale) });
+    return;
+  }
+  const txs = await verifyPresaleSetupTxs(presale, req.body?.txs ?? {});
+  const activated = await finishPresaleActivation(presale, txs);
+  res.json({ presale: presaleView(activated) });
 });
 
 /* ---------- External funding page ---------- */

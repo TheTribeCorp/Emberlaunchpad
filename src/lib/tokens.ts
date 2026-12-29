@@ -2,6 +2,30 @@ import feesJson from '../../shared/fees.json';
 import type { NetworkKey } from './types';
 
 export const LAUNCH_FEE_PERCENT = feesJson.launchFeePercent;
+/* Presale (resale) launch */
+export const PRESALE_FEE_XRP = feesJson.presaleFeeXrp;
+export const PRESALE_MAX_DEV_PERCENT = feesJson.presaleMaxDevPercent;
+export const PRESALE_LOCK_DAYS: number[] = feesJson.presaleDevLockDays;
+export const PRESALE_GO_LIVE_DELAY_SECONDS = feesJson.presaleGoLiveDelaySeconds;
+export const PRESALE_MIN_GOAL_XRP = Number(feesJson.presaleMinGoalXrp);
+export const PRESALE_MIN_DURATION_HOURS = feesJson.presaleMinDurationHours;
+export const PRESALE_MAX_DURATION_HOURS = feesJson.presaleMaxDurationHours;
+
+/** Presale split: dev gets up to 50%. The rest is split evenly between investors and the pool. */
+export function splitPresaleSupply(
+  supply: string,
+  devPercent: number,
+): { dev: bigint; investors: bigint; lp: bigint; investorPercent: number; lpPercent: number } {
+  const total = BigInt(supply || '0');
+  const pct = Math.max(0, Math.min(PRESALE_MAX_DEV_PERCENT, Math.round(devPercent)));
+  const dev = (total * BigInt(pct)) / 100n;
+  const remainder = total - dev;
+  const lp = remainder / 2n;
+  const investors = remainder - lp;
+  const remaining = 100 - pct;
+  const lpPercent = Math.floor(remaining / 2);
+  return { dev, investors, lp, investorPercent: remaining - lpPercent, lpPercent };
+}
 export const MIN_LIQUIDITY_XRP = 10;
 export const MAX_LIQUIDITY_XRP = 1_000_000_000;
 export const MAX_SUPPLY = 1_000_000_000_000_000;

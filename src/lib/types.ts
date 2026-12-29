@@ -107,6 +107,85 @@ export interface AuthSession {
   expiresAt: number;
 }
 
+export type PresaleStatus = 'draft' | 'live' | 'filled' | 'launching' | 'launched' | 'failed' | 'refunded';
+
+export interface Presale {
+  id: string;
+  network: NetworkKey;
+  owner: string;
+  issuer: string;
+  escrow: string;
+  currencyCode: string;
+  name: string;
+  ticker: string;
+  description: string;
+  logoUrl: string | null;
+  website: string | null;
+  twitter: string | null;
+  telegram: string | null;
+  supply: string;
+  devPercent: number;
+  investorPercent: number;
+  lpPercent: number;
+  devTokens: string;
+  investorTokens: string;
+  lpTokens: string;
+  goalDrops: string;
+  goalXrp: string;
+  softCapDrops: string;
+  softCapXrp: string;
+  raisedDrops: string;
+  raisedXrp: string;
+  progress: number;
+  durationHours: number;
+  devLockDays: number;
+  tradingFee: number;
+  startsAt: number | null;
+  endsAt: number | null;
+  launchAt: number | null;
+  status: PresaleStatus;
+  milestones: number[];
+  feeDrops: string;
+  feeXrp: string;
+  feeAddress: string | null;
+  feeTxHash: string | null;
+  txs: Record<string, string>;
+  ammCreateHash: string | null;
+  tokenId: string | null;
+  error: string | null;
+  filledAt: number | null;
+  launchedAt: number | null;
+  refundedAt: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PresaleStats {
+  xrpRaisedDrops: string;
+  xrpRaised: string;
+  presalesLaunched: number;
+  presalesActive: number;
+  presalesTotal: number;
+}
+
+export interface PresaleSetup {
+  issuer: string;
+  escrow: string;
+  currencyCode: string;
+  feeAddress: string;
+  devTrustRequired: boolean;
+  launchDomain?: string | null;
+  issuerFundingDrops: string;
+  escrowFundingDrops: string;
+  devTrustReserveDrops: string;
+  feeBufferDrops: string;
+  feeDrops: string;
+  totalDrops: string;
+  reservesLive: boolean;
+}
+
+export type PresaleSetupStepId = 'fundIssuer' | 'fundEscrow' | 'feePayment' | 'devTrust';
+
 export interface ReserveInfo {
   baseDrops: string;
   incDrops: string;

@@ -77,6 +77,29 @@ export function HomePage() {
     [tokens],
   );
 
+  const [presaleStats, setPresaleStats] = useState<{
+    xrpRaised: string;
+    presalesLaunched: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPresaleStats(null);
+    void (async () => {
+      try {
+        const result = await apiGet<{ xrpRaised: string; presalesLaunched: number }>(
+          `/api/presales/stats?network=${network}`,
+        );
+        if (!cancelled) setPresaleStats(result);
+      } catch {
+        if (!cancelled) setPresaleStats(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [network, reloadTick]);
+
   return (
     <div className="home">
       <section className="hero">
@@ -101,6 +124,9 @@ export function HomePage() {
               <Link to="/launch" className="btn btn-primary btn-lg">
                 Launch a token
                 <ArrowUpRight size={18} aria-hidden="true" />
+              </Link>
+              <Link to="/presale" className="btn btn-secondary btn-lg">
+                Create a presale
               </Link>
               <a href="#launches" className="btn btn-ghost btn-lg">
                 Explore launches
@@ -229,6 +255,16 @@ export function HomePage() {
               <span className="stat-label">Fees earned</span>
               <strong className="stat-value">{loading ? '—' : formatXrp(totalFees)}</strong>
               <span className="stat-note">XRP · {LAUNCH_FEE_PERCENT}% of LP</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">XRP raised in presales</span>
+              <strong className="stat-value">{loading || !presaleStats ? '—' : formatXrp(presaleStats.xrpRaised)}</strong>
+              <span className="stat-note">from presale contributors</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Presale launches</span>
+              <strong className="stat-value">{loading || !presaleStats ? '—' : formatCompact(presaleStats.presalesLaunched)}</strong>
+              <span className="stat-note">projects live via presale</span>
             </div>
             <div className="stat">
               <span className="stat-label">LP blackholed</span>

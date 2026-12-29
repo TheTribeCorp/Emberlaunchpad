@@ -7,7 +7,7 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
   ChevronRight,
@@ -608,6 +608,21 @@ export function LaunchPage() {
 
       <div className="container launch-layout">
         <div className="launch-form">
+          <div className="launch-mode-picker" aria-label="Launch type">
+            <div className="mode-card active" aria-current="true">
+              <span className="mode-card-kicker">Option 1</span>
+              <strong>Instant launch</strong>
+              <span>You add the XRP liquidity. The token and AMM pool go live at once.</span>
+            </div>
+            <Link to="/presale" className="mode-card">
+              <span className="mode-card-kicker">Option 2</span>
+              <strong>Presale (resale)</strong>
+              <span>
+                Raise XRP from contributors into escrow. Goes live 1 hour after the presale ends.
+              </span>
+            </Link>
+          </div>
+
           {/* 01 — Identity */}
           <section className="form-card">
             <div className="form-card-head">

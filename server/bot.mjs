@@ -21,6 +21,13 @@ import {
   MAX_TRADING_FEE_PERCENT,
   NETWORKS,
   NETWORK_MAP,
+  PRESALE_FEE_DROPS,
+  PRESALE_GO_LIVE_DELAY_SECONDS,
+  PRESALE_LOCK_DAYS,
+  PRESALE_MAX_DEV_PERCENT,
+  PRESALE_MAX_DURATION_HOURS,
+  PRESALE_MIN_CONTRIBUTION_DROPS,
+  PRESALE_MIN_DURATION_HOURS,
   dropsToXrpString,
   isAddress,
   isNetwork,
@@ -42,6 +49,7 @@ import {
   getExternalTokenId,
   getFeeTotals,
   getFundRequest,
+  getPresale,
   getSetting,
   getToken,
   getTokenById,
@@ -57,12 +65,15 @@ import {
   listDevClaimsByOwner,
   listDevEarningsByOwner,
   listDevEscrowsByUser,
+  listPresaleContributionsByUser,
+  listPresales,
   listPendingDevEscrows,
   listPendingFundRequests,
   listTokens,
   listTokensByOwner,
   markFundRequestFunded,
   markFundRequestNotified,
+  presaleStats,
   setBotSession,
   setSetting,
   updateDevClaim,
@@ -100,6 +111,14 @@ import {
   getLaunchReserves,
   splitSupply,
 } from './launch-server.mjs';
+import {
+  contributeToPresale,
+  createPresaleFromWallet,
+  parseContributionDrops,
+  presaleSetupInfo,
+  processPresales,
+  splitPresaleSupply,
+} from './presale.mjs';
 
 const TOKEN = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
 if (!TOKEN) {
@@ -575,8 +594,8 @@ function mainMenu(userId, network) {
     [btn('Fund wallet', 'menu:fund'), btn('My tokens', 'menu:tokens')],
     [btn('Trade', 'menu:trade'), btn('Sniper', 'menu:sniper')],
     [btn('Earnings', 'menu:earnings'), btn('Escrows', 'menu:escrow')],
-    [btn('Fees', 'menu:fees'), btn(`Network: ${NETWORK_MAP[network].label}`, 'menu:network')],
-    [btn('Help', 'menu:help')],
+    [btn('Presales', 'menu:presales'), btn('Fees', 'menu:fees')],
+    [btn(`Network: ${NETWORK_MAP[network].label}`, 'menu:network'), btn('Help', 'menu:help')],
   ];
 }
 
@@ -614,6 +633,7 @@ async function sendHelp(chatId, userId, network) {
     '/trade — paste a token address, check your position, buy or sell\n' +
     '/earnings — XRP you earned as a developer from trades\n' +
     '/escrow — view, create and claim token escrows\n' +
+    '/presales — view presales, stats and contribute XRP\n' +
     '/fees — fee rule and fees earned\n' +
     '/sniper — your sniper wallet, buy amount and keys\n' +
     '/network — switch Mainnet, Testnet or Devnet\n' +
@@ -623,6 +643,13 @@ async function sendHelp(chatId, userId, network) {
     '<b>Dev tokens:</b> at launch, choose Claim, Escrow, or Claim later. Claim sends the dev tokens to your wallet at launch. ' +
     'Escrow locks the dev tokens until a release time; the tokens then go to your wallet. ' +
     'Claim later locks the dev tokens on-chain with a secret key. They do not show in holder lists until you claim them. Open My tokens to claim them to your wallet at any time.\n\n' +
+    '<b>Presale (resale) launch:</b> send /launch and choose Presale. You pay a 2 XRP service fee to make the presale live. ' +
+    'Contributors send XRP from the bot with /presales. The XRP sits in a presale escrow nobody controls. ' +
+    'If the soft cap is not met, every contribution goes back to its wallet. ' +
+    'If the soft cap is met, the token goes live 1 hour after the presale ends: the raised XRP opens the AMM pool, ' +
+    'investors get their tokens, and the dev tokens stay locked for 2 weeks or 1 month. ' +
+    'Dev allocation can be up to 50%; the rest is split evenly between investors and the pool. ' +
+    'The bot posts alerts in the Ember group when a presale goes live and when it is 25%, 50% and 100% filled.\n\n' +
     '<b>Trading:</b> paste a token issuer address to see your position. Buy or sell against the token XRP pool. ' +
     'The bot sets the buy and sell slippage for each token.\n\n' +
     `<b>Developer earnings:</b> the developer earns <b>${DEV_TRADE_FEE_PERCENT}%</b> of every trade on their token made in this bot. ` +
@@ -834,6 +861,20 @@ async function handleUnlockText(chatId, userId, network, session, text, msg) {
   }
   resetSession(userId, network);
   await sendMessage(chatId, 'Wallet unlocked. The key is in memory only. Send /lock to remove it.');
+  if (pending.then === 'presaleConfirm' && pending.launch) {
+    saveSession(userId, { state: 'launch', network, launch: pending.launch });
+    await handlePresaleConfirm(chatId, userId, network, null, null);
+    return;
+  }
+  if (pending.then === 'presaleContribute' && pending.presaleId) {
+    await startPresaleContribute(chatId, userId, network, pending.presaleId);
+    return;
+  }
+  if (pending.then === 'presaleContributeAmount' && pending.presaleId) {
+    saveSession(userId, { state: 'presaleContribute', network, contribute: { presaleId: pending.presaleId } });
+    await executePresaleContribution(chatId, userId, network, pending.presaleId, dropsToXrpString(pending.amount));
+    return;
+  }
   if (pending.then === 'launch' && pending.launch) {
     if (pending.resume?.issuerSeed) {
       saveSession(userId, { state: 'launch', network, launch: pending.launch });
@@ -1298,12 +1339,39 @@ async function startLaunch(chatId, userId, network) {
     ]);
     return;
   }
-  const session = { state: 'launch', network, launch: { stage: 'name' } };
+  const session = { state: 'launch', network, launch: { stage: 'mode' } };
   saveSession(userId, session);
   await sendMessage(
     chatId,
     `<b>New launch on ${NETWORK_MAP[network].label}</b>\n\n` +
+      'Choose how you want to launch:\n\n' +
+      '<b>Instant launch:</b> you add the XRP liquidity. The token and pool go live at once.\n' +
+      `<b>Presale (resale):</b> raise XRP from contributors into escrow nobody controls. The token goes live 1 hour after the presale ends. Service fee: <b>${fmtDrops(PRESALE_FEE_DROPS)} XRP</b>.`,
+    [
+      [btn('Instant launch', 'launch:mode:instant'), btn('Presale (resale)', 'launch:mode:presale')],
+      cancelRow(),
+    ],
+  );
+}
+
+async function startInstantLaunch(chatId, userId, network) {
+  const session = { state: 'launch', network, launch: { stage: 'name' } };
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    `<b>Instant launch on ${NETWORK_MAP[network].label}</b>\n\n` +
       'Step 1 of 12: Send the token <b>name</b> (1–40 characters).',
+    [cancelRow()],
+  );
+}
+
+async function startPresaleLaunch(chatId, userId, network) {
+  const session = { state: 'launch', network, launch: { kind: 'presale', stage: 'name' } };
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    `<b>New presale launch on ${NETWORK_MAP[network].label}</b>\n\n` +
+      'Presale step 1: Send the token <b>name</b> (1–40 characters).',
     [cancelRow()],
   );
 }
@@ -1329,7 +1397,7 @@ async function promptSupply(chatId, userId, session) {
   saveSession(userId, session);
   await sendMessage(
     chatId,
-    'Step 4 of 12: Send the <b>total supply</b> as a whole number, or pick one below.',
+    `${session.launch.kind === 'presale' ? 'Presale step 4' : 'Step 4 of 12'}: Send the <b>total supply</b> as a whole number, or pick one below.`,
     [
       [btn('100M', 'flow:supply:100000000'), btn('1B', 'flow:supply:1000000000')],
       [btn('10B', 'flow:supply:10000000000'), btn('100B', 'flow:supply:100000000000')],
@@ -1392,6 +1460,25 @@ async function applyTradingFeePercent(chatId, userId, session, raw) {
 
 async function promptDev(chatId, userId, session) {
   const launch = session.launch;
+  if (launch.kind === 'presale') {
+    launch.stage = 'dev';
+    saveSession(userId, session);
+    await sendMessage(
+      chatId,
+      `Presale step 5: Choose your <b>dev allocation</b> (0–${PRESALE_MAX_DEV_PERCENT}%).\n\n` +
+        `Supply: <b>${fmtToken(launch.supply)}</b>\n\n` +
+        'The rest of the supply is split evenly: half to presale investors and half to the AMM pool.\n' +
+        'Example: 20% dev → 40% to investors and 40% to the pool.\n\n' +
+        'Dev tokens are locked in a timed escrow for 2 weeks or 1 month after the token goes live.\n\n' +
+        `Send a whole number from 0 to ${PRESALE_MAX_DEV_PERCENT}, or tap a button.`,
+      [
+        [btn('0%', 'flow:dev:0'), btn('10%', 'flow:dev:10'), btn('20%', 'flow:dev:20')],
+        [btn('30%', 'flow:dev:30'), btn('40%', 'flow:dev:40'), btn('50%', 'flow:dev:50')],
+        cancelRow(),
+      ],
+    );
+    return;
+  }
   const liquidity = parseLiquidity(launch.liquidityXrp);
   const maxDev = tierMaxDevPercent(liquidity.xrp);
   const feeDrops = launchFeeDrops(liquidity.drops);
@@ -1495,9 +1582,10 @@ async function applyEscrowChoice(chatId, userId, session, value) {
 async function promptLogo(chatId, userId, session) {
   session.launch.stage = 'logo';
   saveSession(userId, session);
+  const label = session.launch.kind === 'presale' ? 'Presale step 10' : 'Step 9 of 12';
   await sendMessage(
     chatId,
-    'Step 9 of 12: Send a <b>logo image</b> (PNG, JPG, WEBP or GIF, up to 10 MB), or tap Skip.\n\nNo logo? Ember makes a simple colored mark from your ticker.',
+    `${label}: Send a <b>logo image</b> (PNG, JPG, WEBP or GIF, up to 10 MB), or tap Skip.\n\nNo logo? Ember makes a simple colored mark from your ticker.`,
     [[btn('Skip', 'flow:skip:logo')], cancelRow()],
   );
 }
@@ -1505,7 +1593,8 @@ async function promptLogo(chatId, userId, session) {
 async function promptWebsite(chatId, userId, session) {
   session.launch.stage = 'website';
   saveSession(userId, session);
-  await sendMessage(chatId, 'Step 10 of 12: Send your <b>website link</b>, or tap Skip.', [
+  const label = session.launch.kind === 'presale' ? 'Presale step 11' : 'Step 10 of 12';
+  await sendMessage(chatId, `${label}: Send your <b>website link</b>, or tap Skip.`, [
     [btn('Skip', 'flow:skip:website')],
     cancelRow(),
   ]);
@@ -1514,7 +1603,8 @@ async function promptWebsite(chatId, userId, session) {
 async function promptTwitter(chatId, userId, session) {
   session.launch.stage = 'twitter';
   saveSession(userId, session);
-  await sendMessage(chatId, 'Step 11 of 12: Send your <b>X / Twitter</b> link or @handle, or tap Skip.', [
+  const label = session.launch.kind === 'presale' ? 'Presale step 12' : 'Step 11 of 12';
+  await sendMessage(chatId, `${label}: Send your <b>X / Twitter</b> link or @handle, or tap Skip.`, [
     [btn('Skip', 'flow:skip:twitter')],
     cancelRow(),
   ]);
@@ -1523,7 +1613,8 @@ async function promptTwitter(chatId, userId, session) {
 async function promptTelegram(chatId, userId, session) {
   session.launch.stage = 'telegram';
   saveSession(userId, session);
-  await sendMessage(chatId, 'Step 12 of 12: Send your <b>Telegram</b> link or @handle, or tap Skip.', [
+  const label = session.launch.kind === 'presale' ? 'Presale step 13' : 'Step 12 of 12';
+  await sendMessage(chatId, `${label}: Send your <b>Telegram</b> link or @handle, or tap Skip.`, [
     [btn('Skip', 'flow:skip:telegram')],
     cancelRow(),
   ]);
@@ -1539,7 +1630,8 @@ async function applySupply(chatId, userId, session, raw) {
     return;
   }
   session.launch.supply = supply;
-  await promptLiquidity(chatId, userId, session);
+  if (session.launch.kind === 'presale') await promptDev(chatId, userId, session);
+  else await promptLiquidity(chatId, userId, session);
 }
 
 async function applyLiquidity(chatId, userId, session, raw) {
@@ -1558,18 +1650,165 @@ async function applyLiquidity(chatId, userId, session, raw) {
 }
 
 async function applyDev(chatId, userId, session, raw) {
-  const liquidity = parseLiquidity(session.launch.liquidityXrp);
-  const maxDev = tierMaxDevPercent(liquidity.xrp);
+  const launch = session.launch;
   const value = Number(String(raw).trim().replace(/%$/, ''));
+  if (launch.kind === 'presale') {
+    if (!Number.isInteger(value) || value < 0 || value > PRESALE_MAX_DEV_PERCENT) {
+      await sendMessage(chatId, `Send a whole number from 0 to ${PRESALE_MAX_DEV_PERCENT}.`, [cancelRow()]);
+      return;
+    }
+    launch.devPercent = value;
+    const split = splitPresaleSupply(launch.supply, value);
+    await promptPresaleGoal(chatId, userId, session, split);
+    return;
+  }
+  const liquidity = parseLiquidity(launch.liquidityXrp);
+  const maxDev = tierMaxDevPercent(liquidity.xrp);
   if (!Number.isInteger(value) || value < 0 || value > maxDev) {
     await sendMessage(chatId, `Send a whole number from 0 to ${maxDev}.`, [cancelRow()]);
     return;
   }
-  session.launch.devPercent = value;
-  session.launch.devMode = null;
-  session.launch.escrowFinishAfter = null;
+  launch.devPercent = value;
+  launch.devMode = null;
+  launch.escrowFinishAfter = null;
   if (value > 0) await promptEscrow(chatId, userId, session);
   else await promptLogo(chatId, userId, session);
+}
+
+/* ---------- Presale launch flow (bot) ---------- */
+
+async function promptPresaleGoal(chatId, userId, session, split = null) {
+  const launch = session.launch;
+  launch.stage = 'presaleGoal';
+  saveSession(userId, session);
+  const shares = split ?? splitPresaleSupply(launch.supply, launch.devPercent);
+  await sendMessage(
+    chatId,
+    `Presale step 6: Send the <b>funding goal</b> in XRP (minimum 10 XRP).\n\n` +
+      `Dev gets ${fmtPercent(launch.devPercent)} · investors ${fmtPercent(shares.investorPercent)} · AMM pool ${fmtPercent(shares.lpPercent)}.\n` +
+      'The goal is the target raise. The XRP raised opens the AMM pool at launch.\n\n' +
+      'Example: 100',
+    [
+      [btn('50 XRP', 'presale:goal:50'), btn('100 XRP', 'presale:goal:100')],
+      [btn('500 XRP', 'presale:goal:500'), btn('1,000 XRP', 'presale:goal:1000')],
+      cancelRow(),
+    ],
+  );
+}
+
+async function applyPresaleGoal(chatId, userId, session, raw) {
+  const launch = session.launch;
+  if (launch.kind !== 'presale' || launch.stage !== 'presaleGoal') {
+    await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+    return;
+  }
+  const goal = parseLiquidity(String(raw ?? '').trim().replace(/,/g, ''));
+  if (!goal) {
+    await sendMessage(chatId, 'Enter 10 XRP or more, with up to 6 decimals. Example: 100', [cancelRow()]);
+    return;
+  }
+  launch.goalXrp = goal.raw;
+  launch.stage = 'presaleSoftCap';
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    `Presale step 7: Send the <b>soft cap</b> in XRP (10 XRP up to the ${fmtXrp(goal.raw)} XRP goal), or tap “Same as goal”.\n\n` +
+      'If the presale raises less than the soft cap, every contribution goes back to the wallet that sent it.',
+    [[btn('Same as goal', 'presale:softcap:goal')], cancelRow()],
+  );
+}
+
+async function applyPresaleSoftCap(chatId, userId, session, raw) {
+  const launch = session.launch;
+  if (launch.kind !== 'presale' || launch.stage !== 'presaleSoftCap') {
+    await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+    return;
+  }
+  const goal = parseLiquidity(launch.goalXrp);
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (['goal', 'same', 'same as goal'].includes(value)) {
+    launch.softCapXrp = launch.goalXrp;
+  } else {
+    const soft = parseLiquidity(value.replace(/,/g, ''));
+    if (!soft) {
+      await sendMessage(chatId, 'Enter 10 XRP or more, with up to 6 decimals, or tap “Same as goal”.', [
+        [btn('Same as goal', 'presale:softcap:goal')],
+        cancelRow(),
+      ]);
+      return;
+    }
+    if (goal && soft.drops > goal.drops) {
+      await sendMessage(chatId, `The soft cap cannot be more than the goal (${fmtXrp(launch.goalXrp)} XRP). Try again.`, [
+        [btn('Same as goal', 'presale:softcap:goal')],
+        cancelRow(),
+      ]);
+      return;
+    }
+    launch.softCapXrp = soft.raw;
+  }
+  launch.stage = 'presaleDuration';
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    `Presale step 8: Send the <b>presale duration</b> in hours (${PRESALE_MIN_DURATION_HOURS} to ${PRESALE_MAX_DURATION_HOURS}).\n\n` +
+      'Contributions are open until the time runs out or the goal is reached.\nThe token goes live 1 hour after the presale ends.',
+    [
+      [btn('6 hours', 'presale:dur:6'), btn('24 hours', 'presale:dur:24')],
+      [btn('3 days', 'presale:dur:72'), btn('7 days', 'presale:dur:168')],
+      cancelRow(),
+    ],
+  );
+}
+
+async function applyPresaleDuration(chatId, userId, session, raw) {
+  const launch = session.launch;
+  if (launch.kind !== 'presale' || launch.stage !== 'presaleDuration') {
+    await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+    return;
+  }
+  const hours = Number(String(raw ?? '').trim().replace(/h|hours?/gi, '').trim());
+  if (!Number.isInteger(hours) || hours < PRESALE_MIN_DURATION_HOURS || hours > PRESALE_MAX_DURATION_HOURS) {
+    await sendMessage(
+      chatId,
+      `Send a whole number of hours from ${PRESALE_MIN_DURATION_HOURS} to ${PRESALE_MAX_DURATION_HOURS}. Example: 24`,
+      [
+        [btn('6 hours', 'presale:dur:6'), btn('24 hours', 'presale:dur:24')],
+        [btn('3 days', 'presale:dur:72'), btn('7 days', 'presale:dur:168')],
+        cancelRow(),
+      ],
+    );
+    return;
+  }
+  launch.durationHours = hours;
+  launch.stage = 'presaleLock';
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    'Presale step 9: How long should the <b>dev tokens</b> stay locked in escrow after the token goes live?\n\n' +
+      'The tokens go to your wallet when the lock ends.',
+    [
+      [btn('2 weeks', 'presale:lock:14'), btn('1 month', 'presale:lock:30')],
+      cancelRow(),
+    ],
+  );
+}
+
+async function applyPresaleLock(chatId, userId, session, raw) {
+  const launch = session.launch;
+  if (launch.kind !== 'presale' || launch.stage !== 'presaleLock') {
+    await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+    return;
+  }
+  const days = Number(raw);
+  if (!PRESALE_LOCK_DAYS.includes(days)) {
+    await sendMessage(chatId, 'Choose 2 weeks or 1 month.', [
+      [btn('2 weeks', 'presale:lock:14'), btn('1 month', 'presale:lock:30')],
+      cancelRow(),
+    ]);
+    return;
+  }
+  launch.devLockDays = days;
+  await promptLogo(chatId, userId, session);
 }
 
 async function applyLink(chatId, userId, session, field, raw, barePrefix) {
@@ -1642,6 +1881,24 @@ async function handleLaunchText(chatId, userId, session, text) {
       return;
     case 'dev':
       await applyDev(chatId, userId, session, text);
+      return;
+    case 'presaleGoal':
+      await applyPresaleGoal(chatId, userId, session, text);
+      return;
+    case 'presaleSoftCap':
+      await applyPresaleSoftCap(chatId, userId, session, text);
+      return;
+    case 'presaleDuration':
+      await applyPresaleDuration(chatId, userId, session, text);
+      return;
+    case 'presaleLock':
+      await applyPresaleLock(chatId, userId, session, text);
+      return;
+    case 'mode':
+      await sendMessage(chatId, 'Choose Instant launch or Presale (resale) with the buttons above, or send /cancel.', [
+        [btn('Instant launch', 'launch:mode:instant'), btn('Presale (resale)', 'launch:mode:presale')],
+        cancelRow(),
+      ]);
       return;
     case 'escrow':
       await promptEscrow(chatId, userId, session);
@@ -1745,6 +2002,10 @@ async function handleLaunchImage(chatId, userId, session, msg) {
 }
 
 async function sendConfirm(chatId, userId, network, launch) {
+  if (launch.kind === 'presale') {
+    await sendPresaleConfirm(chatId, userId, network, launch);
+    return;
+  }
   const walletRow = getBotWallet(userId, network);
   if (!walletRow) {
     await sendWallet(chatId, userId, network, { created: true });
@@ -1835,6 +2096,403 @@ async function sendConfirm(chatId, userId, network, launch) {
     [btn(`Launch $${launch.ticker}`, 'flow:confirm')],
     [btn('Cancel', 'flow:cancel')],
   ]);
+}
+
+async function sendPresaleConfirm(chatId, userId, network, launch) {
+  const walletRow = getBotWallet(userId, network);
+  if (!walletRow) {
+    await sendWallet(chatId, userId, network, { created: true });
+    return;
+  }
+  const netInfo = NETWORK_MAP[network];
+  const split = splitPresaleSupply(launch.supply, launch.devPercent);
+
+  let costs;
+  let reserves;
+  let state;
+  try {
+    reserves = await getLaunchReserves(network);
+    costs = await presaleSetupInfo(network, launch.devPercent);
+    state = await getAccountState(network, walletRow.address);
+  } catch (error) {
+    await sendMessage(chatId, `Could not read the XRP Ledger right now: ${esc(error.message)}. Try again in a moment.`, [
+      [btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+
+  const totalDrops = BigInt(costs.totalDrops);
+  const ownerReserve = state.ownerCount * reserves.incDrops + reserves.baseDrops;
+  const spendable = state.exists ? state.balanceDrops - ownerReserve : 0n;
+  const shortfall = totalDrops - spendable;
+  const needed = !state.exists ? ownerReserve + totalDrops : shortfall > 0n ? shortfall : 0n;
+
+  const lines = [
+    `<b>Final check: create the $${esc(launch.ticker)} presale?</b>`,
+    '',
+    `Network: <b>${netInfo.label}</b>`,
+    `Name: ${esc(launch.name)}`,
+    `Ticker: $${esc(launch.ticker)}`,
+    `Supply: ${fmtToken(launch.supply)}`,
+    `Dev allocation: <b>${launch.devPercent}%</b> · ${fmtToken(split.dev.toString())} ${esc(launch.ticker)}`,
+    `Dev lock: <b>${launch.devLockDays === 14 ? '2 weeks' : '1 month'}</b> after the token goes live`,
+    `Presale investors: <b>${fmtPercent(split.investorPercent)}</b> · ${fmtToken(split.investors.toString())} ${esc(launch.ticker)}`,
+    `AMM pool: <b>${fmtPercent(split.lpPercent)}</b> · ${fmtToken(split.lp.toString())} ${esc(launch.ticker)}`,
+    `Funding goal: <b>${fmtXrp(launch.goalXrp)} XRP</b>`,
+    `Soft cap: <b>${fmtXrp(launch.softCapXrp)} XRP</b>`,
+    `Presale duration: <b>${launch.durationHours} hour${launch.durationHours === 1 ? '' : 's'}</b>`,
+    'Token goes live: <b>1 hour after the presale ends</b>, only if the soft cap is met',
+    '',
+    `Service fee (to fee wallet): <b>${fmtDrops(costs.feeDrops)} XRP</b>`,
+    `Issuer + escrow reserves: ${fmtDrops(BigInt(costs.issuerFundingDrops) + BigInt(costs.escrowFundingDrops))} XRP`,
+    split.dev > 0n ? `Dev trust line reserve: ${fmtDrops(costs.devTrustReserveDrops)} XRP (stays in your wallet)` : '',
+    `Network fee buffer: ${fmtDrops(costs.feeBufferDrops)} XRP`,
+    `XRP needed now: <b>${fmtDrops(costs.totalDrops)} XRP</b>`,
+    `Wallet balance: ${fmtDrops(state.balanceDrops)} XRP`,
+    `Available after reserve: ${fmtDrops(spendable > 0n ? spendable : 0n)} XRP`,
+    '',
+  ].filter((line) => line !== '');
+
+  if (needed > 0n) {
+    const amount = dropsToXrpString(needed);
+    lines.push(
+      `You need <b>${fmtXrp(amount)} more XRP</b> to create this presale.`,
+      'Fund the wallet from an external wallet with the button below. The bot will message you when the XRP arrives.',
+    );
+    let request = null;
+    try {
+      request = await createFundingRequest(userId, network, walletRow.address, amount);
+    } catch {
+      request = null;
+    }
+    const keyboard = [];
+    if (request) keyboard.push([btn('I sent XRP — check now', `fund:check:${request.id}`)]);
+    keyboard.push([btn('Cancel presale', 'flow:cancel')]);
+    await sendMessage(chatId, lines.join('\n'), keyboard);
+    return;
+  }
+
+  lines.push('The service fee is sent now. If the soft cap is not met, every contribution goes back to its wallet.');
+  await sendMessage(chatId, lines.join('\n'), [
+    [btn(`Create $${launch.ticker} presale`, 'presale:confirm')],
+    [btn('Cancel', 'flow:cancel')],
+  ]);
+}
+
+async function handlePresaleConfirm(chatId, userId, network, callbackId, messageId) {
+  const session = loadSession(userId);
+  if (session.state !== 'launch' || session.launch?.kind !== 'presale' || session.launch?.stage !== 'confirm') {
+    if (callbackId) await answerCallback(callbackId, 'This presale is no longer active. Start again with /launch.', true);
+    return;
+  }
+  if (session.launching) {
+    if (callbackId) await answerCallback(callbackId, 'This presale is already being created.');
+    return;
+  }
+  const launch = session.launch;
+  const walletRow = getBotWallet(userId, network);
+  if (!walletRow) {
+    if (callbackId) await answerCallback(callbackId, 'Create a wallet first.', true);
+    resetSession(userId, network);
+    await sendWallet(chatId, userId, network, { created: true });
+    return;
+  }
+  const wallet = walletFromRow(walletRow);
+  if (!wallet) {
+    if (callbackId) await answerCallback(callbackId, 'Unlock your wallet first.');
+    await promptUnlock(chatId, userId, network, { then: 'presaleConfirm', launch });
+    return;
+  }
+  const secret = secretForRow(walletRow);
+  if (secret) rememberKey(userId, network, secret);
+  session.launching = true;
+  saveSession(userId, session);
+  if (callbackId) await answerCallback(callbackId, 'Creating presale…');
+  const progress = '<b>Creating your presale…</b>\n\nPaying the service fee and funding the escrow. Keep this chat open.';
+  if (messageId) await editMessage(chatId, messageId, progress);
+  else await sendMessage(chatId, progress);
+  try {
+    const presale = await createPresaleFromWallet({
+      wallet,
+      input: {
+        network,
+        ticker: launch.ticker,
+        supply: launch.supply,
+        devPercent: launch.devPercent,
+        goalXrp: launch.goalXrp,
+        softCapXrp: launch.softCapXrp,
+        durationHours: launch.durationHours,
+        devLockDays: launch.devLockDays,
+        tradingFee: DEFAULT_TRADING_FEE,
+        name: launch.name,
+        description: launch.description ?? '',
+        logoUrl: launch.logoUrl ?? null,
+        website: launch.website ?? null,
+        twitter: launch.twitter ?? null,
+        telegram: launch.telegram ?? null,
+        telegramUserId: String(userId),
+      },
+    });
+    forgetLaunchResume(userId, network);
+    resetSession(userId, network);
+    const text =
+      `<b>Presale live: $${esc(presale.ticker)}</b>\n\n` +
+      `Name: ${esc(presale.name)}\n` +
+      `Network: <b>${NETWORK_MAP[network].label}</b>\n` +
+      `Goal: <b>${fmtDrops(presale.goalDrops)} XRP</b>\n` +
+      `Soft cap: ${fmtDrops(presale.softCapDrops)} XRP\n` +
+      `Dev: <b>${presale.devPercent}%</b> · ${fmtToken(presale.devTokens)} ${esc(presale.ticker)} locked ${presale.devLockDays === 14 ? '2 weeks' : '1 month'} after launch\n` +
+      `Investors: ${fmtPercent(presale.investorPercent)} · AMM pool: ${fmtPercent(presale.lpPercent)}\n` +
+      `Presale ends: <b>${fmtUnix(presale.endsAt)}</b>\n` +
+      `Token goes live: <b>${fmtUnix(presale.endsAt + PRESALE_GO_LIVE_DELAY_SECONDS)}</b> (1 hour after the presale ends, if the soft cap is met)\n` +
+      `Service fee paid: <b>${fmtDrops(presale.feeDrops)} XRP</b>\n` +
+      `Issuer: <code>${presale.issuer}</code>\n` +
+      `Escrow: <code>${presale.escrow}</code>\n\n` +
+      'Contributors can open /presales and tap Contribute. The bot posts to the Ember group when the presale goes live and when it is 25%, 50% and 100% filled.';
+    await sendMessage(chatId, text, [
+      [btn('View presale', `presale:view:${presale.id}`)],
+      [btn('Launch another', 'menu:launch'), btn('Main menu', 'menu:home')],
+    ]);
+  } catch (error) {
+    console.error('[presale] create failed:', error?.message ?? error);
+    session.launching = false;
+    saveSession(userId, session);
+    await sendMessage(
+      chatId,
+      `<b>Presale was not created.</b>\n\n${esc(error?.message || 'unknown error')}\n\nCheck your wallet transactions before you try again.`,
+      [
+        [btn('Try again', 'presale:confirm'), btn('Cancel', 'flow:cancel')],
+        [btn('Main menu', 'menu:home')],
+      ],
+    );
+  }
+}
+
+/* ---------- Presales: list, detail and contributions ---------- */
+
+function presalePercent(presale) {
+  const goal = BigInt(presale.goalDrops ?? '0');
+  const raised = BigInt(presale.raisedDrops ?? '0');
+  if (goal <= 0n) return 0;
+  return Math.min(100, Number((raised * 100n) / goal));
+}
+
+function presaleStatusLabel(presale) {
+  switch (presale.status) {
+    case 'live':
+      return `live · ends ${fmtUnix(presale.endsAt)}`;
+    case 'filled':
+    case 'launching':
+      return `full · goes live ${fmtUnix(presale.launchAt)}`;
+    case 'launched':
+      return 'live on AMM';
+    case 'failed':
+      return 'failed · refunding';
+    case 'refunded':
+      return 'failed · refunded';
+    default:
+      return String(presale.status);
+  }
+}
+
+async function showPresales(chatId, userId, network) {
+  const stats = presaleStats(network);
+  const presales = listPresales({
+    network,
+    statuses: ['live', 'filled', 'launching', 'launched', 'failed'],
+    limit: 8,
+  });
+  const lines = [
+    `<b>Presales on ${NETWORK_MAP[network].label}</b>`,
+    '',
+    `Total XRP raised in presales: <b>${fmtDrops(stats.xrpRaisedDrops)} XRP</b>`,
+    `Projects launched with presales: <b>${stats.presalesLaunched}</b>`,
+    `Live presales: <b>${stats.presalesActive}</b>`,
+    '',
+  ];
+  const keyboard = [];
+  if (!presales.length) {
+    lines.push('No presales yet. Start one with /launch → Presale (resale).');
+  }
+  for (const p of presales) {
+    lines.push(
+      `$${esc(p.ticker)} — ${esc(p.name)}\n` +
+        `${fmtDrops(p.raisedDrops)} / ${fmtDrops(p.goalDrops)} XRP (${presalePercent(p)}%) · ${esc(presaleStatusLabel(p))}`,
+    );
+    keyboard.push([btn(`$${p.ticker} — ${presaleStatusLabel(p)}`, `presale:view:${p.id}`)]);
+  }
+  keyboard.push([btn('Launch a presale', 'menu:launch'), btn('Main menu', 'menu:home')]);
+  await sendMessage(chatId, lines.join('\n'), keyboard);
+}
+
+async function showPresaleDetail(chatId, userId, network, presaleId) {
+  const p = getPresale(presaleId);
+  if (!p) {
+    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    return;
+  }
+  const lines = [
+    `<b>$${esc(p.ticker)} — ${esc(p.name)}</b>`,
+    '',
+    `Status: <b>${esc(presaleStatusLabel(p))}</b>`,
+    `Network: ${NETWORK_MAP[p.network]?.label ?? p.network}`,
+    `Raised: <b>${fmtDrops(p.raisedDrops)} XRP</b> of ${fmtDrops(p.goalDrops)} XRP goal (${presalePercent(p)}%)`,
+    `Soft cap: ${fmtDrops(p.softCapDrops)} XRP`,
+    p.status === 'live' && p.endsAt ? `Ends: ${fmtUnix(p.endsAt)}` : '',
+    p.launchAt ? `Token goes live: ${fmtUnix(p.launchAt)} (1 hour after the presale ends)` : '',
+    `Supply: ${fmtToken(p.supply)}`,
+    `Dev: ${fmtPercent(p.devPercent)} · locked ${p.devLockDays === 14 ? '2 weeks' : '1 month'} after launch`,
+    `Presale investors: ${fmtPercent(p.investorPercent)} · AMM pool: ${fmtPercent(p.lpPercent)}`,
+    `Issuer: <code>${p.issuer}</code>`,
+    `Escrow: <code>${p.escrow}</code>`,
+    p.description ? `\n${esc(p.description)}` : '',
+  ].filter(Boolean);
+  const mine = listPresaleContributionsByUser(userId, network).filter(
+    (c) => c.presale_id === p.id && c.status === 'confirmed',
+  );
+  if (mine.length) {
+    const total = mine.reduce((sum, c) => sum + BigInt(c.drops), 0n);
+    lines.push('', `Your contribution: <b>${fmtDrops(total)} XRP</b>`);
+  }
+  const keyboard = [];
+  if (p.status === 'live') keyboard.push([btn('Contribute', `presale:contribute:${p.id}`)]);
+  if (p.status === 'launched' && p.tokenId) keyboard.push([btn('View token', `trade:pos:${p.tokenId}`)]);
+  keyboard.push([btn('Refresh', `presale:view:${p.id}`), btn('All presales', 'menu:presales')]);
+  keyboard.push([btn('Main menu', 'menu:home')]);
+  await sendMessage(chatId, lines.join('\n'), keyboard);
+}
+
+async function startPresaleContribute(chatId, userId, network, presaleId) {
+  const presale = getPresale(presaleId);
+  if (!presale) {
+    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    return;
+  }
+  if (presale.status !== 'live') {
+    await sendMessage(chatId, `This presale is not open for contributions. Status: ${esc(presaleStatusLabel(presale))}.`, [
+      [btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  const nowUnix = Math.floor(Date.now() / 1000);
+  if (presale.endsAt && nowUnix >= presale.endsAt) {
+    await sendMessage(chatId, 'This presale has ended.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    return;
+  }
+  if (!getBotWallet(userId, network)) {
+    await sendWallet(chatId, userId, network, { created: true });
+    await sendMessage(chatId, 'Fund your wallet, then open Presales and tap Contribute again.', [
+      [btn('Fund wallet', 'menu:fund')],
+      [btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  const walletRow = getBotWallet(userId, network);
+  const wallet = walletFromRow(walletRow);
+  if (!wallet) {
+    await promptUnlock(chatId, userId, network, { then: 'presaleContribute', presaleId });
+    return;
+  }
+  const remaining = BigInt(presale.goalDrops) - BigInt(presale.raisedDrops);
+  const session = { state: 'presaleContribute', network, contribute: { presaleId } };
+  saveSession(userId, session);
+  await sendMessage(
+    chatId,
+    `<b>Contribute to $${esc(presale.ticker)}</b>\n\n` +
+      `Raised: <b>${fmtDrops(presale.raisedDrops)} / ${fmtDrops(presale.goalDrops)} XRP</b> (${presalePercent(presale)}%)\n` +
+      `Room left: <b>${fmtDrops(remaining)} XRP</b>\n` +
+      `Soft cap: ${fmtDrops(presale.softCapDrops)} XRP. If the soft cap is not met, your XRP goes back to your wallet.\n\n` +
+      `Send the XRP amount to contribute (minimum ${fmtDrops(PRESALE_MIN_CONTRIBUTION_DROPS)} XRP).\n` +
+      `The bot sends the XRP from your wallet <code>${wallet.address}</code> to the presale escrow. The first contribution opens the token trust line in your wallet (0.2 XRP reserve).\n\n` +
+      `Presale ends: ${fmtUnix(presale.endsAt)}`,
+    [[btn('Cancel', 'flow:cancel')]],
+  );
+}
+
+async function executePresaleContribution(chatId, userId, network, presaleId, rawAmount) {
+  const presale = getPresale(presaleId);
+  if (!presale || presale.network !== network) {
+    resetSession(userId, network);
+    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    return;
+  }
+  if (presale.status !== 'live') {
+    resetSession(userId, network);
+    await sendMessage(chatId, `This presale is not open for contributions anymore. Status: ${esc(presaleStatusLabel(presale))}.`, [
+      [btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')],
+    ]);
+    return;
+  }
+  const drops = parseContributionDrops(rawAmount);
+  if (!drops) {
+    await sendMessage(
+      chatId,
+      `Send a valid XRP amount (minimum ${fmtDrops(PRESALE_MIN_CONTRIBUTION_DROPS)} XRP, up to 6 decimals), or send /cancel.`,
+      [cancelRow()],
+    );
+    return;
+  }
+  const remaining = BigInt(presale.goalDrops) - BigInt(presale.raisedDrops);
+  if (drops > remaining) {
+    await sendMessage(
+      chatId,
+      `The presale is almost full. You can contribute up to ${fmtDrops(remaining)} XRP. Send a smaller amount, or send /cancel.`,
+      [cancelRow()],
+    );
+    return;
+  }
+  const walletRow = getBotWallet(userId, network);
+  if (!walletRow) {
+    resetSession(userId, network);
+    await sendWallet(chatId, userId, network, { created: true });
+    return;
+  }
+  const wallet = walletFromRow(walletRow);
+  if (!wallet) {
+    await promptUnlock(chatId, userId, network, {
+      then: 'presaleContributeAmount',
+      presaleId,
+      amount: drops.toString(),
+    });
+    return;
+  }
+  resetSession(userId, network);
+  await sendMessage(chatId, `Sending <b>${fmtDrops(drops)} XRP</b> to the $${esc(presale.ticker)} presale escrow…`);
+  try {
+    const result = await contributeToPresale({
+      presaleId,
+      wallet,
+      amountDrops: drops,
+      telegramUserId: String(userId),
+    });
+    const updated = result.presale;
+    const mine = listPresaleContributionsByUser(userId, network)
+      .filter((c) => c.presale_id === presaleId && c.status === 'confirmed')
+      .reduce((sum, c) => sum + BigInt(c.drops), 0n);
+    const lines = [
+      `<b>Contribution confirmed: $${esc(updated.ticker)}</b>`,
+      '',
+      `Sent: <b>${fmtDrops(drops)} XRP</b>`,
+      result.trustHash ? 'Trust line opened for the token (0.2 XRP reserve in your wallet).' : '',
+      `Presale raised: <b>${fmtDrops(updated.raisedDrops)} / ${fmtDrops(updated.goalDrops)} XRP</b> (${presalePercent(updated)}%)`,
+      `Your total contribution: <b>${fmtDrops(mine)} XRP</b>`,
+      updated.status === 'filled'
+        ? `The presale is full. The token goes live at ${fmtUnix(updated.launchAt)}.`
+        : `The presale ends at ${fmtUnix(updated.endsAt)}.`,
+      `If the soft cap is not met, your XRP goes back to <code>${wallet.address}</code>.`,
+      '',
+      `Tx: ${explorerTx(network, result.txHash)}`,
+    ].filter(Boolean);
+    await sendMessage(chatId, lines.join('\n'), [
+      [btn('Presale', `presale:view:${presaleId}`), btn('Presales', 'menu:presales')],
+      [btn('Main menu', 'menu:home')],
+    ]);
+  } catch (error) {
+    console.error('[presale] contribution failed:', error?.message ?? error);
+    await sendMessage(chatId, `Contribution failed: ${esc(error?.message || 'unknown error')}`, [
+      [btn('Try again', `presale:contribute:${presaleId}`), btn('Main menu', 'menu:home')],
+    ]);
+  }
 }
 
 function progressText(ticker, network, stepIds, statuses, devMode = 'claim') {
@@ -2025,6 +2683,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
         tokenId: token.id,
         telegramUserId: String(userId),
         owner: result.escrow.owner,
+        destination: result.escrow.owner,
         issuer: result.escrow.issuer,
         currencyCode: result.escrow.currencyCode,
         ticker: token.ticker,
@@ -3625,6 +4284,10 @@ async function handleCommand(chatId, userId, network, command, args) {
     case 'launch':
       await startLaunch(chatId, userId, network);
       return;
+    case 'presales':
+    case 'presale':
+      await showPresales(chatId, userId, network);
+      return;
     case 'mytokens':
     case 'tokens':
       await showMyTokens(chatId, userId, network);
@@ -3766,6 +4429,11 @@ async function handleMessage(msg) {
     return;
   }
 
+  if (session.state === 'presaleContribute') {
+    await executePresaleContribution(chatId, userId, network, session.contribute?.presaleId, text);
+    return;
+  }
+
   if (session.state === 'launch') {
     await handleLaunchText(chatId, userId, session, text);
     return;
@@ -3870,6 +4538,73 @@ async function handleCallback(cb) {
   if (data === 'menu:launch') {
     await answerCallback(cb.id);
     await startLaunch(chatId, userId, network);
+    return;
+  }
+  if (data === 'menu:presales') {
+    await answerCallback(cb.id);
+    await showPresales(chatId, userId, network);
+    return;
+  }
+  if (data === 'launch:mode:instant' || data === 'launch:mode:presale') {
+    await answerCallback(cb.id);
+    if (session.state !== 'launch' || session.launch?.stage !== 'mode' || !getBotWallet(userId, network)) {
+      await sendMessage(chatId, 'That step is not active. Send /launch to start again.', [
+        [btn('Main menu', 'menu:home')],
+      ]);
+      return;
+    }
+    if (data === 'launch:mode:instant') await startInstantLaunch(chatId, userId, network);
+    else await startPresaleLaunch(chatId, userId, network);
+    return;
+  }
+  if (data.startsWith('presale:')) {
+    const rest = data.slice('presale:'.length);
+    if (rest === 'confirm') {
+      await handlePresaleConfirm(chatId, userId, network, cb.id, messageId);
+      return;
+    }
+    await answerCallback(cb.id);
+    if (rest.startsWith('view:')) {
+      await showPresaleDetail(chatId, userId, network, rest.slice('view:'.length));
+      return;
+    }
+    if (rest.startsWith('contribute:')) {
+      await startPresaleContribute(chatId, userId, network, rest.slice('contribute:'.length));
+      return;
+    }
+    if (rest.startsWith('goal:')) {
+      if (session.state !== 'launch' || session.launch?.stage !== 'presaleGoal') {
+        await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+        return;
+      }
+      await applyPresaleGoal(chatId, userId, session, rest.slice('goal:'.length));
+      return;
+    }
+    if (rest.startsWith('softcap:')) {
+      if (session.state !== 'launch' || session.launch?.stage !== 'presaleSoftCap') {
+        await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+        return;
+      }
+      await applyPresaleSoftCap(chatId, userId, session, rest.slice('softcap:'.length));
+      return;
+    }
+    if (rest.startsWith('dur:')) {
+      if (session.state !== 'launch' || session.launch?.stage !== 'presaleDuration') {
+        await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+        return;
+      }
+      await applyPresaleDuration(chatId, userId, session, rest.slice('dur:'.length));
+      return;
+    }
+    if (rest.startsWith('lock:')) {
+      if (session.state !== 'launch' || session.launch?.stage !== 'presaleLock') {
+        await sendMessage(chatId, 'That step is no longer active.', [cancelRow()]);
+        return;
+      }
+      await applyPresaleLock(chatId, userId, session, rest.slice('lock:'.length));
+      return;
+    }
+    await sendMessage(chatId, 'Unknown presale action.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
     return;
   }
   if (data === 'menu:fund') {
@@ -4362,6 +5097,7 @@ async function main() {
         { command: 'trade', description: 'Check a token position, buy or sell' },
         { command: 'earnings', description: 'Your developer earnings from trades' },
         { command: 'escrow', description: 'View, create and claim token escrows' },
+        { command: 'presales', description: 'View presales, stats and contribute XRP' },
         { command: 'fees', description: 'Fee rule and fees earned' },
         { command: 'sniper', description: 'Your sniper wallet, buy amount and keys' },
         { command: 'network', description: 'Switch network' },
@@ -4427,6 +5163,12 @@ async function main() {
     void checkPendingEscrows();
   }, 5000);
   void checkPendingEscrows();
+
+  // Presale monitor: end presales at the deadline, launch tokens 1 hour later, refund failed presales.
+  setInterval(() => {
+    void processPresales();
+  }, 10_000);
+  void processPresales();
 
   const stop = () => {
     running = false;

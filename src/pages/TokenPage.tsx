@@ -33,7 +33,7 @@ import {
   formatTokenAmount,
   formatXrp,
   shortHash,
-  splitSupply,
+  splitTokenSupply,
   timeAgo,
 } from '../lib/tokens';
 import type { Token, TokenTxs, TxStepId } from '../lib/types';
@@ -157,7 +157,8 @@ export function TokenPage() {
   }
 
   const netInfo = getNetwork(token.network);
-  const { dev, pool } = splitSupply(token.supply, token.devPercent);
+  const { dev, pool, investors } = splitTokenSupply(token.supply, token.devPercent, token.poolPercent);
+  const investorPercent = Math.max(0, 100 - token.devPercent - token.poolPercent);
   const initialPrice = Number(token.liquidityXrp) / Number(pool);
   const startingFdv = initialPrice * Number(token.supply);
   const txs = presentTxs(token.txs);
@@ -287,6 +288,9 @@ export function TokenPage() {
 
               <div className="supply-bar" aria-hidden="true">
                 <span className="split-bar-dev" style={{ width: `${token.devPercent}%` }} />
+                {investors > 0n && (
+                  <span className="split-bar-investors" style={{ width: `${investorPercent}%` }} />
+                )}
                 <span className="split-bar-pool" style={{ width: `${token.poolPercent}%` }} />
               </div>
 
@@ -313,6 +317,19 @@ export function TokenPage() {
                     <span>${token.ticker}</span>
                   </div>
                 </div>
+                {investors > 0n && (
+                  <div className="supply-row">
+                    <span className="legend-dot legend-investors" aria-hidden="true" />
+                    <div>
+                      <strong>Presale investors</strong>
+                      <span>{formatPercent(investorPercent)} of supply</span>
+                    </div>
+                    <div className="supply-row-value">
+                      <strong>{formatTokenAmount(investors.toString(), false)}</strong>
+                      <span>${token.ticker}</span>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -514,10 +531,12 @@ export function TokenPage() {
                   <dd>{(token.tradingFee / 1000).toFixed(2)}%</dd>
                 </div>
                 <div>
-                  <dt>Launch fee</dt>
+                  <dt>{token.source === 'presale' ? 'Presale service fee' : 'Launch fee'}</dt>
                   <dd>
                     {Number(token.feeXrp) > 0
-                      ? `${formatXrp(token.feeXrp)} XRP (${token.feePercent || 20}% of LP)`
+                      ? token.source === 'presale'
+                        ? `${formatXrp(token.feeXrp)} XRP (flat fee)`
+                        : `${formatXrp(token.feeXrp)} XRP (${token.feePercent || 20}% of LP)`
                       : 'Not charged'}
                   </dd>
                 </div>

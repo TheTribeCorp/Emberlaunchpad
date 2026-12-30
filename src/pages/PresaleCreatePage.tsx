@@ -102,6 +102,7 @@ export function PresaleCreatePage() {
     balanceXrp,
     balanceLoading,
     accountExists,
+    ownerCount,
     reserves,
     disconnect,
     refreshAccount,
@@ -189,8 +190,13 @@ export function PresaleCreatePage() {
     feeDrops + issuerFundingDrops + escrowFundingDrops + devTrustDrops + feeBufferDrops;
 
   const balanceDrops = balanceXrp !== null ? parseXrpToDrops(balanceXrp) : null;
+  const ownReserveDrops = baseDrops + BigInt(Math.max(0, ownerCount)) * incDrops;
   const availableDrops =
-    connection && balanceDrops !== null && accountExists ? balanceDrops : null;
+    connection && balanceDrops !== null && accountExists
+      ? balanceDrops > ownReserveDrops
+        ? balanceDrops - ownReserveDrops
+        : 0n
+      : null;
   const shortfallDrops = availableDrops !== null ? totalDrops - availableDrops : null;
 
   const logoPreview = logoDataUrl;
@@ -1001,8 +1007,9 @@ export function PresaleCreatePage() {
                             Add about {formatXrp(Number(shortfallDrops) / 1_000_000)} XRP to your wallet.
                           </strong>
                           <p>
-                            You need about {formatXrp(Number(totalDrops) / 1_000_000)} XRP for this
-                            presale, plus your wallet&apos;s own reserve.
+                            You need about {formatXrp(Number(totalDrops) / 1_000_000)} XRP available
+                            for this presale, plus your wallet&apos;s own reserve of{' '}
+                            {formatXrp(Number(ownReserveDrops) / 1_000_000)} XRP.
                           </p>
                         </div>
                       </div>

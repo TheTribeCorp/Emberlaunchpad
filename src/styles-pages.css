@@ -3134,7 +3134,10 @@
 }
 
 .split-bar-investors {
+  display: block;
+  height: 100%;
   background: var(--amber);
+  transition: width 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .legend-investors {
@@ -3258,7 +3261,7 @@
 
 .presale-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 16px;
 }
 
@@ -3266,6 +3269,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
   padding: 20px;
   border-radius: 18px;
   border: 1px solid var(--line);
@@ -3274,8 +3278,9 @@
 
 .presale-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px 12px;
 }
 
 .presale-card-title {
@@ -3451,6 +3456,6 @@
   }
 
   .presale-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

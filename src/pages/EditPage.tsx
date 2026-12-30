@@ -35,7 +35,7 @@ import {
   formatTokenAmount,
   formatXrp,
   shortAddress,
-  splitSupply,
+  splitTokenSupply,
 } from '../lib/tokens';
 import type { AuthSession, Token } from '../lib/types';
 
@@ -222,7 +222,7 @@ export function EditPage() {
       session.expiresAt > Date.now(),
   );
   const previewLogo = logoDataUrl ?? logoUrl;
-  const { dev, pool } = splitSupply(token.supply, token.devPercent);
+  const { dev, pool, investors } = splitTokenSupply(token.supply, token.devPercent, token.poolPercent);
   const dirty =
     name.trim() !== token.name ||
     description.trim() !== token.description ||
@@ -642,6 +642,9 @@ export function EditPage() {
                   <span>Launch split</span>
                   <strong>
                     {formatPercent(token.devPercent)} dev · {formatPercent(token.poolPercent)} pool
+                    {investors > 0n
+                      ? ` · ${formatPercent(Math.max(0, 100 - token.devPercent - token.poolPercent))} investors`
+                      : ''}
                   </strong>
                 </div>
                 <span className="locked-note">

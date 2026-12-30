@@ -108,6 +108,26 @@ export function splitSupply(supply: string, devPercent: number): { dev: bigint; 
   return { dev, pool: total - dev };
 }
 
+/**
+ * Real split of a launched token: dev, AMM pool and any presale investor tokens.
+ * Instant launches have no investor share (poolPercent is the rest after dev).
+ */
+export function splitTokenSupply(
+  supply: string,
+  devPercent: number,
+  poolPercent: number,
+): { dev: bigint; pool: bigint; investors: bigint } {
+  const total = BigInt(supply || '0');
+  const devPct = BigInt(Math.max(0, Math.min(100, Math.round(devPercent))));
+  const poolPct = BigInt(Math.max(0, Math.min(100, Math.round(poolPercent))));
+  const dev = (total * devPct) / 100n;
+  const rest = total - dev > 0n ? total - dev : 0n;
+  const rawPool = (total * poolPct) / 100n;
+  const pool = rawPool > rest ? rest : rawPool;
+  const investors = rest - pool;
+  return { dev, pool, investors };
+}
+
 export function tickerToCurrency(ticker: string): string {
   const clean = ticker.trim().toUpperCase();
   if (/^[A-Z]{3}$/.test(clean) && clean !== 'XRP') return clean;

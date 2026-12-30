@@ -6,12 +6,12 @@ import {
   formatCompact,
   formatPercent,
   formatXrp,
-  splitSupply,
+  splitTokenSupply,
   timeAgo,
 } from '../lib/tokens';
 
 export function TokenCard({ token }: { token: Token }) {
-  const { pool } = splitSupply(token.supply, token.devPercent);
+  const { pool } = splitTokenSupply(token.supply, token.devPercent, token.poolPercent);
   const description = token.description || 'No description added yet.';
 
   return (

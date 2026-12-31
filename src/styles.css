@@ -20,7 +20,7 @@
   --amber: #ffc15a;
   --lime: #c7f36e;
   --red: #ff7369;
-  --font-display: 'Bricolage Grotesque', 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --font-display: 'Bricolage Grotesque Variable', 'Iowan Old Style', Georgia, serif;
   --font-sans: 'Geist Variable', 'Geist', system-ui, -apple-system, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
   --shadow-lg: 0 30px 80px rgba(0, 0, 0, 0.45);
@@ -2304,16 +2304,11 @@ a.token-card:hover .token-card-link {
   opacity: 0;
   transform: translateY(22px);
   transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
-  will-change: opacity, transform;
 }
 .reveal.is-visible {
   opacity: 1;
   transform: none;
 }
-.reveal-delay-1 { transition-delay: 0.08s; }
-.reveal-delay-2 { transition-delay: 0.16s; }
-.reveal-delay-3 { transition-delay: 0.24s; }
-
 @media (prefers-reduced-motion: reduce) {
   .reveal {
     opacity: 1;

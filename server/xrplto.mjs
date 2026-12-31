@@ -12,9 +12,8 @@ import crypto from 'node:crypto';
 
 const BASE = (process.env.XRPLTO_API_URL ?? 'https://api.xrpl.to/v1').replace(/\/+$/, '');
 const API_KEY = (process.env.XRPL_TO_API_KEY ?? '').trim();
-const ATTRIBUTION = 'Data by xrpl.to';
 
-const CATEGORIES = new Set(['hot', 'trending', 'new', 'all']);
+export const CATEGORIES = new Set(['hot', 'trending', 'new', 'all']);
 const RANGES = new Set(['1D', '5D', '7D', '1M', '3M', '1Y', '5Y', 'ALL']);
 const INTERVALS = new Set(['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w']);
 const CURRENCIES = new Set(['XRP', 'USD', 'EUR', 'JPY', 'CNH']);
@@ -61,11 +60,13 @@ function cached(key, ttl, loader) {
   return job;
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function xrplToFetch(path, { raw = false } = {}) {
-  let lastError;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
+    let retryWait = 0;
     try {
       const headers = { Accept: 'application/json' };
       if (API_KEY) headers['X-Api-Key'] = API_KEY;
@@ -80,26 +81,20 @@ async function xrplToFetch(path, { raw = false } = {}) {
       const json = await response.json().catch(() => null);
       if (response.ok && json && json.success !== false) return json;
       const reason = json?.error ?? `HTTP ${response.status}`;
-      lastError = new Error(`xrpl.to: ${reason}`);
       const rateLimited = response.status === 429 || /rate limit/i.test(String(reason));
-      if (rateLimited && attempt === 0) {
-        const retryAfter = Number(json?.retryAfter ?? response.headers.get('retry-after') ?? 2);
-        await new Promise((resolve) => setTimeout(resolve, Math.min(5000, Math.max(1000, retryAfter * 1000))));
-        continue;
-      }
-      throw lastError;
+      const error = new Error(`xrpl.to: ${reason}`);
+      if (!rateLimited || attempt > 0) throw error;
+      const retryAfter = Number(json?.retryAfter ?? response.headers.get('retry-after') ?? 2);
+      retryWait = Math.min(5000, Math.max(1000, retryAfter * 1000));
     } catch (error) {
-      lastError = error;
-      if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        continue;
-      }
-      throw lastError;
+      // Retry once on a network error. An answer from xrpl.to is final.
+      if (attempt > 0 || String(error?.message).startsWith('xrpl.to')) throw error;
+      retryWait = 1000;
     } finally {
       clearTimeout(timer);
     }
+    await sleep(retryWait);
   }
-  throw lastError ?? new Error('xrpl.to request failed.');
 }
 
 function normalizeToken(t) {
@@ -182,7 +177,6 @@ export async function listTokens(category, limit = 48) {
       total: cleanNumber(json.total) ?? 0,
       updatedAt: new Date().toISOString(),
       tokens: (Array.isArray(json.tokens) ? json.tokens : []).map(normalizeToken).filter((t) => t.md5 && t.issuer),
-      attribution: ATTRIBUTION,
     };
   });
 }
@@ -194,7 +188,7 @@ export async function getTokenDetail(id) {
   return cached(`token:${id}`, TTL.detail, async () => {
     const json = await xrplToFetch(`/token/${encodeURIComponent(id)}?desc=yes`);
     if (!json.token) throw new Error('Token not found on xrpl.to.');
-    return { token: normalizeDetail(json.token), attribution: ATTRIBUTION };
+    return { token: normalizeDetail(json.token) };
   });
 }
 
@@ -219,7 +213,6 @@ export async function getOhlc(id, { range = '1D', interval, vsCurrency = 'XRP' }
       resolution: cleanNumber(json.resolution),
       vsCurrency: safeCurrency,
       candles,
-      attribution: ATTRIBUTION,
     };
   });
 }
@@ -244,7 +237,7 @@ export async function getHistory(md5, limit = 25) {
         isAmm: Boolean(trade.isAMM),
       };
     });
-    return { md5, trades, attribution: ATTRIBUTION };
+    return { md5, trades };
   });
 }
 
@@ -254,4 +247,3 @@ export async function getThumb(md5, width = 128) {
   return cached(`thumb:${md5}:${w}`, TTL.thumb, () => xrplToFetch(`/thumb/${md5}?w=${w}`, { raw: true }));
 }
 
-export { ATTRIBUTION };

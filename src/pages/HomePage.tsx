@@ -23,6 +23,8 @@ import type { Token, XrplCategory, XrplToken } from '../lib/types';
 import { TokenCard } from '../components/TokenCard';
 import { MarketCard, tokenPath } from '../components/MarketCard';
 import { XrplAttribution } from '../components/XrplAttribution';
+import { TokenMark } from '../components/TokenMark';
+import { EmberMark } from '../components/Logo';
 
 const MARKET_CATEGORIES: Array<{ id: XrplCategory; label: string }> = [
   { id: 'hot', label: 'Hot' },
@@ -30,8 +32,6 @@ const MARKET_CATEGORIES: Array<{ id: XrplCategory; label: string }> = [
   { id: 'new', label: 'New launches' },
   { id: 'all', label: 'All' },
 ];
-import { TokenMark } from '../components/TokenMark';
-import { EmberMark } from '../components/Logo';
 
 export function HomePage() {
   const { network } = useWallet();

@@ -299,7 +299,6 @@ export interface XrplTokenList {
   total: number;
   updatedAt: string;
   tokens: XrplToken[];
-  attribution: string;
 }
 
 export interface XrplTokenDetail extends XrplToken {
@@ -324,7 +323,6 @@ export interface XrplTokenDetail extends XrplToken {
 
 export interface XrplTokenDetailResponse {
   token: XrplTokenDetail;
-  attribution: string;
 }
 
 /** [time (ms), open, high, low, close, volume] */
@@ -337,7 +335,6 @@ export interface OhlcResponse {
   resolution: number | null;
   vsCurrency: string;
   candles: OhlcCandle[];
-  attribution: string;
 }
 
 export interface XrplTrade {
@@ -354,7 +351,6 @@ export interface XrplTrade {
 export interface XrplHistoryResponse {
   md5: string;
   trades: XrplTrade[];
-  attribution: string;
 }
 
 export interface PortfolioResponse {

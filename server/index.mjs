@@ -935,7 +935,7 @@ function xrplToFailure(error) {
 
 app.get('/api/xrplto/tokens', async (req, res) => {
   const category = String(req.query.category ?? 'hot').toLowerCase();
-  if (!['hot', 'trending', 'new', 'all'].includes(category)) throw new ApiError(400, 'Unknown category.');
+  if (!xrplTo.CATEGORIES.has(category)) throw new ApiError(400, 'Unknown category.');
   try {
     res.json(await xrplTo.listTokens(category, Number(req.query.limit ?? 48)));
   } catch (error) {
@@ -956,16 +956,6 @@ app.get('/api/xrplto/ohlc/:id', async (req, res) => {
   const range = String(req.query.range ?? '1D');
   const interval = req.query.interval ? String(req.query.interval) : undefined;
   const vsCurrency = String(req.query.vs_currency ?? 'XRP');
-  const pairs = [
-    [range, ['1D', '5D', '7D', '1M', '3M', '1Y', '5Y', 'ALL']],
-    [vsCurrency, ['XRP', 'USD', 'EUR', 'JPY', 'CNH']],
-  ];
-  for (const [value, allowed] of pairs) {
-    if (!allowed.includes(value.toUpperCase())) throw new ApiError(400, 'Unknown chart range.');
-  }
-  if (interval && !['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'].includes(interval)) {
-    throw new ApiError(400, 'Unknown chart interval.');
-  }
   try {
     res.json(await xrplTo.getOhlc(req.params.id, { range, interval, vsCurrency }));
   } catch (error) {

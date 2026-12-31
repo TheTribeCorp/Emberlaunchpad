@@ -185,6 +185,7 @@ const esc = (value) =>
 
 const btn = (text, data) => ({ text, callback_data: data });
 const urlBtn = (text, url) => ({ text, url });
+const homeBtn = () => btn('🏠 Main menu', 'menu:home');
 
 async function sendMessage(chatId, text, keyboard, extra = {}) {
   const payload = {
@@ -224,6 +225,12 @@ async function editMessage(chatId, messageId, text, keyboard) {
     if (/not modified/i.test(error.description ?? '')) return true;
     return false;
   }
+}
+
+/** Edit the menu message in place when possible, and send a new one when not. */
+async function show(chatId, messageId, text, keyboard) {
+  if (messageId && (await editMessage(chatId, messageId, text, keyboard))) return;
+  await sendMessage(chatId, text, keyboard);
 }
 
 async function answerCallback(id, text, showAlert = false) {
@@ -590,12 +597,12 @@ async function getAccountState(network, address) {
 function mainMenu(userId, network) {
   const hasWallet = Boolean(getBotWallet(userId, network));
   return [
-    [btn(hasWallet ? 'My wallet' : 'Create wallet', 'menu:wallet'), btn('Launch token', 'menu:launch')],
-    [btn('Fund wallet', 'menu:fund'), btn('My tokens', 'menu:tokens')],
-    [btn('Trade', 'menu:trade'), btn('Sniper', 'menu:sniper')],
-    [btn('Earnings', 'menu:earnings'), btn('Escrows', 'menu:escrow')],
-    [btn('Presales', 'menu:presales'), btn('Fees', 'menu:fees')],
-    [btn(`Network: ${NETWORK_MAP[network].label}`, 'menu:network'), btn('Help', 'menu:help')],
+    [btn(hasWallet ? '👛 My wallet' : '👛 Create wallet', 'menu:wallet'), btn('🚀 Launch token', 'menu:launch')],
+    [btn('💸 Fund wallet', 'menu:fund'), btn('🪙 My tokens', 'menu:tokens')],
+    [btn('📈 Trade', 'menu:trade'), btn('🎯 Sniper', 'menu:sniper')],
+    [btn('💰 Earnings', 'menu:earnings'), btn('🔐 Escrows', 'menu:escrow')],
+    [btn('🎟️ Presales', 'menu:presales'), btn('⚡ Fees', 'menu:fees')],
+    [btn(`🌐 Network: ${NETWORK_MAP[network].label}`, 'menu:network'), btn('❓ Help', 'menu:help')],
   ];
 }
 
@@ -605,24 +612,24 @@ function cancelRow(data = 'flow:cancel', label = 'Cancel') {
 
 /* ---------- Main menu, help, network ---------- */
 
-async function sendMainMenu(chatId, userId, network, prefix = '') {
+async function sendMainMenu(chatId, userId, network, prefix = '', messageId = null) {
   const wallet = getBotWallet(userId, network);
   const text =
-    `${prefix ? `${prefix}\n\n` : ''}<b>Ember on XRPL</b>\n` +
-    'Launch a token from Telegram. LP is locked and the issuer and LP keys are burned at launch.\n\n' +
-    `Network: <b>${NETWORK_MAP[network].label}</b>\n` +
-    `Wallet: ${wallet ? `<code>${wallet.address}</code>` : 'not created yet'}\n` +
-    `Launch fee: <b>${LAUNCH_FEE_PERCENT}%</b> of the XRP you add to the pool.\n\n` +
-    '<b>Community</b>\n' +
-    'X: https://x.com/emberlaunchbot\n' +
-    'Telegram: https://t.me/emberlaunchpad\n' +
-    'Bot: https://t.me/Emberlaunchbot';;
-  await sendMessage(chatId, text, mainMenu(userId, network));
+    `${prefix ? `${prefix}\n\n` : ''}` +
+    '🔥 <b>Ember on XRPL</b>\n' +
+    '<i>Launch a token from Telegram. LP is locked and the issuer and LP keys are burned at launch.</i>\n\n' +
+    `🌐 Network: <b>${NETWORK_MAP[network].label}</b>\n` +
+    `👛 Wallet: ${wallet ? `<code>${wallet.address}</code>` : 'not created yet'}\n` +
+    `⚡ Launch fee: <b>${LAUNCH_FEE_PERCENT}%</b> of the XRP you add to the pool.\n\n` +
+    'Community: <a href="https://x.com/emberlaunchbot">X</a> · ' +
+    '<a href="https://t.me/emberlaunchpad">Telegram</a> · ' +
+    '<a href="https://t.me/Emberlaunchbot">Bot</a>';
+  await show(chatId, messageId, text, mainMenu(userId, network));
 }
 
-async function sendHelp(chatId, userId, network) {
+async function sendHelp(chatId, userId, network, messageId = null) {
   const text =
-    '<b>Ember bot — help</b>\n\n' +
+    '❓ <b>Ember bot — help</b>\n' +
     '/start — main menu\n' +
     '/wallet — create or view your wallet, and show your keys\n' +
     '/import — import a wallet from a seed phrase or key\n' +
@@ -666,20 +673,22 @@ async function sendHelp(chatId, userId, network) {
     'X: https://x.com/emberlaunchbot\n' +
     'Telegram: https://t.me/emberlaunchpad\n' +
     'Bot: https://t.me/Emberlaunchbot';
-  await sendMessage(chatId, text, [
-    [btn('Create / view wallet', 'menu:wallet'), btn('Launch token', 'menu:launch')],
-    [btn('Main menu', 'menu:home')],
+  await show(chatId, messageId, text, [
+    [btn('👛 Create / view wallet', 'menu:wallet'), btn('🚀 Launch token', 'menu:launch')],
+    [urlBtn('𝕏 X', 'https://x.com/emberlaunchbot'), urlBtn('Telegram group', 'https://t.me/emberlaunchpad')],
+    [homeBtn()],
   ]);
 }
 
-async function sendNetworkMenu(chatId, userId, network) {
+async function sendNetworkMenu(chatId, userId, network, messageId = null) {
   const rows = NETWORKS.map((item) => [
-    btn(`${item.label}${item.key === network ? ' ✓' : ''} — ${item.isTest ? 'test XRP' : 'real XRP'}`, `net:${item.key}`),
+    btn(`${item.key === network ? '✅' : '▫️'} ${item.label} — ${item.isTest ? 'test XRP' : 'real XRP'}`, `net:${item.key}`),
   ]);
-  rows.push([btn('Main menu', 'menu:home')]);
-  await sendMessage(
+  rows.push([homeBtn()]);
+  await show(
     chatId,
-    `<b>Choose a network</b>\n\nCurrent: <b>${NETWORK_MAP[network].label}</b>\nEach network has its own bot wallet. Switching networks cancels the current step.`,
+    messageId,
+    `🌐 <b>Choose a network</b>\n\nCurrent: <b>${NETWORK_MAP[network].label}</b>\n\n<blockquote>Each network has its own bot wallet. Switching networks cancels the current step.</blockquote>`,
     rows,
   );
 }
@@ -697,7 +706,7 @@ function keysBlock(backup) {
   );
 }
 
-async function sendWallet(chatId, userId, network, { created = false } = {}) {
+async function sendWallet(chatId, userId, network, { created = false, messageId = null } = {}) {
   const existed = Boolean(getBotWallet(userId, network));
   const row = ensureWallet(userId, network);
   let state;
@@ -747,13 +756,13 @@ async function sendWallet(chatId, userId, network, { created = false } = {}) {
     text += '\n\nYour key is in memory only. Send /lock to remove it.';
   }
   const keyboard = [];
-  keyboard.push([btn('Show keys', 'wallet:keys'), btn('Lock keys', 'wallet:lock')]);
-  keyboard.push([btn(hasPassword(row) ? 'Change password' : 'Set password', 'wallet:password')]);
-  if (hasStoredKey(row)) keyboard.push([btn('Remove key from server', 'wallet:removekey')]);
-  keyboard.push([btn('Fund wallet', 'menu:fund'), btn('Refresh balance', 'wallet:refresh')]);
-  keyboard.push([btn('Import wallet', 'wallet:import'), btn('Launch token', 'menu:launch')]);
-  keyboard.push([btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, text, keyboard);
+  keyboard.push([btn('🔑 Show keys', 'wallet:keys'), btn('🔒 Lock keys', 'wallet:lock')]);
+  keyboard.push([btn(hasPassword(row) ? '🛡️ Change password' : '🛡️ Set password', 'wallet:password')]);
+  if (hasStoredKey(row)) keyboard.push([btn('🗑 Remove key from server', 'wallet:removekey')]);
+  keyboard.push([btn('💸 Fund wallet', 'menu:fund'), btn('🔄 Refresh balance', 'wallet:refresh')]);
+  keyboard.push([btn('📥 Import wallet', 'wallet:import'), btn('🚀 Launch token', 'menu:launch')]);
+  keyboard.push([homeBtn()]);
+  await show(chatId, messageId, text, keyboard);
 }
 
 async function sendWalletKeys(chatId, userId, network) {
@@ -787,7 +796,7 @@ async function sendWalletKeys(chatId, userId, network) {
     [btn('Lock keys', 'wallet:lock'), btn('My wallet', 'menu:wallet')],
   ];
   if (backup.storedOnServer) keyboard.unshift([btn('Remove key from server', 'wallet:removekey')]);
-  keyboard.push([btn('Main menu', 'menu:home')]);
+  keyboard.push([homeBtn()]);
   await sendMessage(chatId, text, keyboard);
 }
 
@@ -1033,7 +1042,7 @@ async function handlePasswordText(chatId, userId, network, session, text, msg) {
     passwordAttempts.delete(passwordSlot(userId, network));
     resetSession(userId, network);
     await sendMessage(chatId, 'The wallet key is not in memory now. Open My wallet and set the password again.', [
-      [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+      [btn('My wallet', 'menu:wallet'), homeBtn()],
     ]);
     return;
   }
@@ -1054,7 +1063,7 @@ async function handlePasswordText(chatId, userId, network, session, text, msg) {
       'Use this password for launch, trade, escrow and wallet actions.\n' +
       'The bot does not store your password. Send /lock to lock the key in memory.\n' +
       'Keep your 12-word phrase safe. If you forget the password, import the phrase again.',
-    [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+    [[btn('My wallet', 'menu:wallet'), homeBtn()]],
   );
 }
 
@@ -1116,7 +1125,7 @@ async function createFundingRequest(userId, network, address, amountXrp) {
   return request;
 }
 
-async function sendFundingPrompt(chatId, userId, network, amountXrp, { intro = '', extraRows = [] } = {}) {
+async function sendFundingPrompt(chatId, userId, network, amountXrp, { intro = '', extraRows = [], messageId = null } = {}) {
   const row = getBotWallet(userId, network);
   if (!row) {
     await sendWallet(chatId, userId, network, { created: true });
@@ -1125,22 +1134,22 @@ async function sendFundingPrompt(chatId, userId, network, amountXrp, { intro = '
   const request = await createFundingRequest(userId, network, row.address, amountXrp);
   const netInfo = NETWORK_MAP[network];
   const text =
-    `<b>Fund your wallet</b>\n\n` +
+    `💸 <b>Fund your wallet</b>\n\n` +
     `${intro ? `${intro}\n\n` : ''}` +
-    `Network: <b>${netInfo.label}</b>\n` +
-    `Amount: <b>${fmtXrp(amountXrp)} XRP</b>\n` +
+    `🌐 Network: <b>${netInfo.label}</b>\n` +
+    `💰 Amount: <b>${fmtXrp(amountXrp)} XRP</b>\n\n` +
     `Send to:\n<code>${row.address}</code>\n\n` +
-    'Send the XRP to the address above from any XRP wallet. The bot checks the balance and messages you when it arrives.' +
-    `\n\nThis request is valid for 2 hours.`;
+    '<blockquote>Send the XRP to the address above from any XRP wallet. The bot checks the balance and messages you when it arrives.</blockquote>\n\n' +
+    'This request is valid for 2 hours.';
   const keyboard = [];
-  keyboard.push([btn('I sent XRP — check now', `fund:check:${request.id}`)]);
+  keyboard.push([btn('✅ I sent XRP — check now', `fund:check:${request.id}`)]);
   keyboard.push(...extraRows);
-  keyboard.push([btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, text, keyboard);
+  keyboard.push([homeBtn()]);
+  await show(chatId, messageId, text, keyboard);
   return request;
 }
 
-async function sendFundMenu(chatId, userId, network) {
+async function sendFundMenu(chatId, userId, network, messageId = null) {
   if (!getBotWallet(userId, network)) {
     await sendWallet(chatId, userId, network, { created: true });
     return;
@@ -1165,7 +1174,8 @@ async function sendFundMenu(chatId, userId, network) {
     amount,
     {
       intro: `Suggested amount: enough for a 10 XRP launch, the 1 XRP launch fee and network reserves.`,
-      extraRows: [[btn('Choose another amount', 'fund:custom')]],
+      extraRows: [[btn('✏️ Choose another amount', 'fund:custom')]],
+      messageId,
     },
   );
 }
@@ -1229,7 +1239,7 @@ async function notifyFunded(request, receivedDrops) {
   }
   await sendMessage(chatId, text, [
     [btn('Launch token', 'menu:launch'), btn('My wallet', 'menu:wallet')],
-    [btn('Main menu', 'menu:home')],
+    [homeBtn()],
   ]);
 }
 
@@ -2034,7 +2044,7 @@ async function sendConfirm(chatId, userId, network, launch) {
     state = await getAccountState(network, walletRow.address);
   } catch (error) {
     await sendMessage(chatId, `Could not read the XRP Ledger right now: ${esc(error.message)}. Try again in a moment.`, [
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
@@ -2116,7 +2126,7 @@ async function sendPresaleConfirm(chatId, userId, network, launch) {
     state = await getAccountState(network, walletRow.address);
   } catch (error) {
     await sendMessage(chatId, `Could not read the XRP Ledger right now: ${esc(error.message)}. Try again in a moment.`, [
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
@@ -2251,7 +2261,7 @@ async function handlePresaleConfirm(chatId, userId, network, callbackId, message
       'Contributors can open /presales and tap Contribute. The bot posts to the Ember group when the presale goes live and when it is 25%, 50% and 100% filled.';
     await sendMessage(chatId, text, [
       [btn('View presale', `presale:view:${presale.id}`)],
-      [btn('Launch another', 'menu:launch'), btn('Main menu', 'menu:home')],
+      [btn('Launch another', 'menu:launch'), homeBtn()],
     ]);
   } catch (error) {
     console.error('[presale] create failed:', error?.message ?? error);
@@ -2262,7 +2272,7 @@ async function handlePresaleConfirm(chatId, userId, network, callbackId, message
       `<b>Presale was not created.</b>\n\n${esc(error?.message || 'unknown error')}\n\nCheck your wallet transactions before you try again.`,
       [
         [btn('Try again', 'presale:confirm'), btn('Cancel', 'flow:cancel')],
-        [btn('Main menu', 'menu:home')],
+        [homeBtn()],
       ],
     );
   }
@@ -2295,7 +2305,7 @@ function presaleStatusLabel(presale) {
   }
 }
 
-async function showPresales(chatId, userId, network) {
+async function showPresales(chatId, userId, network, messageId = null) {
   const stats = presaleStats(network);
   const presales = listPresales({
     network,
@@ -2321,14 +2331,14 @@ async function showPresales(chatId, userId, network) {
     );
     keyboard.push([btn(`$${p.ticker} — ${presaleStatusLabel(p)}`, `presale:view:${p.id}`)]);
   }
-  keyboard.push([btn('Launch a presale', 'menu:launch'), btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, lines.join('\n'), keyboard);
+  keyboard.push([btn('🚀 Launch a presale', 'menu:launch'), homeBtn()]);
+  await show(chatId, messageId, lines.join('\n'), keyboard);
 }
 
-async function showPresaleDetail(chatId, userId, network, presaleId) {
+async function showPresaleDetail(chatId, userId, network, presaleId, messageId = null) {
   const p = getPresale(presaleId);
   if (!p) {
-    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), homeBtn()]]);
     return;
   }
   const lines = [
@@ -2357,33 +2367,33 @@ async function showPresaleDetail(chatId, userId, network, presaleId) {
   const keyboard = [];
   if (p.status === 'live') keyboard.push([btn('Contribute', `presale:contribute:${p.id}`)]);
   if (p.status === 'launched' && p.tokenId) keyboard.push([btn('View token', `trade:pos:${p.tokenId}`)]);
-  keyboard.push([btn('Refresh', `presale:view:${p.id}`), btn('All presales', 'menu:presales')]);
-  keyboard.push([btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, lines.join('\n'), keyboard);
+  keyboard.push([btn('🔄 Refresh', `presale:view:${p.id}`), btn('📋 All presales', 'menu:presales')]);
+  keyboard.push([homeBtn()]);
+  await show(chatId, messageId, lines.join('\n'), keyboard);
 }
 
 async function startPresaleContribute(chatId, userId, network, presaleId) {
   const presale = getPresale(presaleId);
   if (!presale) {
-    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), homeBtn()]]);
     return;
   }
   if (presale.status !== 'live') {
     await sendMessage(chatId, `This presale is not open for contributions. Status: ${esc(presaleStatusLabel(presale))}.`, [
-      [btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')],
+      [btn('Presales', 'menu:presales'), homeBtn()],
     ]);
     return;
   }
   const nowUnix = Math.floor(Date.now() / 1000);
   if (presale.endsAt && nowUnix >= presale.endsAt) {
-    await sendMessage(chatId, 'This presale has ended.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'This presale has ended.', [[btn('Presales', 'menu:presales'), homeBtn()]]);
     return;
   }
   if (!getBotWallet(userId, network)) {
     await sendWallet(chatId, userId, network, { created: true });
     await sendMessage(chatId, 'Fund your wallet, then open Presales and tap Contribute again.', [
       [btn('Fund wallet', 'menu:fund')],
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
@@ -2413,13 +2423,13 @@ async function executePresaleContribution(chatId, userId, network, presaleId, ra
   const presale = getPresale(presaleId);
   if (!presale || presale.network !== network) {
     resetSession(userId, network);
-    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Presale not found.', [[btn('Presales', 'menu:presales'), homeBtn()]]);
     return;
   }
   if (presale.status !== 'live') {
     resetSession(userId, network);
     await sendMessage(chatId, `This presale is not open for contributions anymore. Status: ${esc(presaleStatusLabel(presale))}.`, [
-      [btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')],
+      [btn('Presales', 'menu:presales'), homeBtn()],
     ]);
     return;
   }
@@ -2485,12 +2495,12 @@ async function executePresaleContribution(chatId, userId, network, presaleId, ra
     ].filter(Boolean);
     await sendMessage(chatId, lines.join('\n'), [
       [btn('Presale', `presale:view:${presaleId}`), btn('Presales', 'menu:presales')],
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
   } catch (error) {
     console.error('[presale] contribution failed:', error?.message ?? error);
     await sendMessage(chatId, `Contribution failed: ${esc(error?.message || 'unknown error')}`, [
-      [btn('Try again', `presale:contribute:${presaleId}`), btn('Main menu', 'menu:home')],
+      [btn('Try again', `presale:contribute:${presaleId}`), homeBtn()],
     ]);
   }
 }
@@ -2748,7 +2758,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
     const keyboard = [];
     keyboard.push([btn('Edit metadata', `edit:menu:${token.id}`), btn('Launch another', 'menu:launch')]);
     if (result.claim) keyboard.push([btn('My tokens — claim dev tokens', 'menu:tokens')]);
-    keyboard.push([urlBtn('Issuer on explorer', explorerAccount(network, token.issuer)), btn('Main menu', 'menu:home')]);
+    keyboard.push([urlBtn('Issuer on explorer', explorerAccount(network, token.issuer)), homeBtn()]);
     await editMessage(chatId, progressMessageId, progressText(launch.ticker, network, stepIds, statuses, devMode));
     await sendMessage(chatId, successText, keyboard);
 
@@ -2760,7 +2770,7 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
           chatId,
           `Could not post $${esc(token.ticker)} to ${esc(listingChatId())}. ` +
             `Add @${esc(botInfo?.username ?? 'Emberlaunchbot')} to the group as an admin so new tokens can be posted.`,
-          [[btn('Main menu', 'menu:home')]],
+          [[homeBtn()]],
         );
       } catch {
         /* ignore */
@@ -2806,11 +2816,11 @@ async function handleConfirmLaunch(chatId, userId, callbackId, messageId, resume
     if (checkpoint?.issuerSeed) {
       await sendMessage(chatId, lines.join('\n'), [
         [btn('Resume launch', 'launch:resume'), btn('Start new launch', 'menu:launch')],
-        [btn('Main menu', 'menu:home')],
+        [homeBtn()],
       ]);
     } else {
       await sendMessage(chatId, lines.join('\n'), [
-        [btn('Start new launch', 'menu:launch'), btn('Main menu', 'menu:home')],
+        [btn('Start new launch', 'menu:launch'), homeBtn()],
       ]);
     }
   }
@@ -2822,7 +2832,7 @@ async function handleResumeLaunch(chatId, userId, callbackId, messageId) {
   if (!session.launch) {
     await answerCallback(callbackId, 'No launch to resume.', true);
     await sendMessage(chatId, 'No launch to resume. Start a new launch.', [
-      [btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')],
+      [btn('Launch token', 'menu:launch'), homeBtn()],
     ]);
     return;
   }
@@ -2830,7 +2840,7 @@ async function handleResumeLaunch(chatId, userId, callbackId, messageId) {
   if (!state) {
     await answerCallback(callbackId, 'Resume data expired.', true);
     await sendMessage(chatId, 'Resume data is no longer available. Start a new launch.', [
-      [btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')],
+      [btn('Launch token', 'menu:launch'), homeBtn()],
     ]);
     return;
   }
@@ -2840,20 +2850,21 @@ async function handleResumeLaunch(chatId, userId, callbackId, messageId) {
 
 /* ---------- Edit flow ---------- */
 
-async function showMyTokens(chatId, userId, network) {
+async function showMyTokens(chatId, userId, network, messageId = null) {
   const wallet = getBotWallet(userId, network);
   if (!wallet) {
-    await sendMessage(chatId, 'You do not have a wallet on this network yet.', [
-      [btn('Create wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+    await show(chatId, messageId, 'You do not have a wallet on this network yet.', [
+      [btn('👛 Create wallet', 'menu:wallet'), homeBtn()],
     ]);
     return;
   }
   const tokens = listTokensByOwner(wallet.address, network);
   if (!tokens.length) {
-    await sendMessage(
+    await show(
       chatId,
+      messageId,
       `No tokens launched from your wallet on ${NETWORK_MAP[network].label} yet.`,
-      [[btn('Launch token', 'menu:launch')], [btn('Main menu', 'menu:home')]],
+      [[btn('🚀 Launch token', 'menu:launch')], [homeBtn()]],
     );
     return;
   }
@@ -2863,19 +2874,19 @@ async function showMyTokens(chatId, userId, network) {
   const keyboard = [];
   for (const token of tokens.slice(0, 10)) {
     lines.push(`$${esc(token.ticker)} — ${esc(token.name)} · ${shortAddr(token.issuer)}`);
-    keyboard.push([btn(`Edit $${token.ticker}`, `edit:menu:${token.id}`)]);
+    keyboard.push([btn(`✏️ Edit $${token.ticker}`, `edit:menu:${token.id}`)]);
     const claim = claimByToken.get(token.id);
     if (claim?.status === 'pending') {
       lines.push(
         `   Unclaimed dev allocation: <b>${fmtToken(claim.amount)} $${esc(token.ticker)}</b>. Tap Claim to send it to your wallet.`,
       );
-      keyboard.push([btn(`Claim ${fmtToken(claim.amount)} $${token.ticker}`, `devclaim:${claim.id}`)]);
+      keyboard.push([btn(`🎁 Claim ${fmtToken(claim.amount)} $${token.ticker}`, `devclaim:${claim.id}`)]);
     } else if (claim?.status === 'claimed') {
       lines.push('   Dev allocation claimed to your wallet.');
     }
   }
-  keyboard.push([btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, lines.join('\n'), keyboard);
+  keyboard.push([homeBtn()]);
+  await show(chatId, messageId, lines.join('\n'), keyboard);
 }
 
 function ownsToken(userId, token) {
@@ -2886,12 +2897,12 @@ function ownsToken(userId, token) {
 async function showEditMenu(chatId, userId, tokenId) {
   const token = getTokenById(tokenId);
   if (!token) {
-    await sendMessage(chatId, 'Token not found in the Ember registry.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Token not found in the Ember registry.', [[homeBtn()]]);
     return;
   }
   if (!ownsToken(userId, token)) {
     await sendMessage(chatId, 'Only the wallet that launched this token can edit it.', [
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
@@ -2919,18 +2930,18 @@ async function showEditMenu(chatId, userId, tokenId) {
 async function promptEditField(chatId, userId, tokenId, field) {
   const token = getTokenById(tokenId);
   if (!token) {
-    await sendMessage(chatId, 'Token not found.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Token not found.', [[homeBtn()]]);
     return;
   }
   if (!ownsToken(userId, token)) {
     await sendMessage(chatId, 'Only the wallet that launched this token can edit it.', [
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
   const allowed = ['name', 'description', 'website', 'twitter', 'telegram', 'logo', 'banner'];
   if (!allowed.includes(field)) {
-    await sendMessage(chatId, 'Unknown field.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Unknown field.', [[homeBtn()]]);
     return;
   }
   const session = { state: 'edit', network: token.network, edit: { tokenId, field } };
@@ -2951,7 +2962,7 @@ async function finishEdit(chatId, userId, token, field) {
   syncTokenToRegistrySafe(token, `$${token.ticker} metadata`);
   resetSession(userId, token.network);
   const keyboard = [[btn('Edit more', `edit:menu:${token.id}`), btn('My tokens', 'menu:tokens')]];
-  keyboard.push([btn('Main menu', 'menu:home')]);
+  keyboard.push([homeBtn()]);
   await sendMessage(chatId, `<b>Metadata updated for $${esc(token.ticker)}.</b>\n\nChanged: ${esc(field)}.`, keyboard);
 }
 
@@ -2960,7 +2971,7 @@ async function handleEditText(chatId, userId, session, text) {
   const token = getTokenById(tokenId);
   if (!token || !ownsToken(userId, token)) {
     resetSession(userId, session.network);
-    await sendMessage(chatId, 'This edit is no longer available.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'This edit is no longer available.', [[homeBtn()]]);
     return;
   }
   const merged = {
@@ -3011,7 +3022,7 @@ async function handleEditText(chatId, userId, session, text) {
     return;
   } else {
     resetSession(userId, session.network);
-    await sendMessage(chatId, 'Unknown field.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Unknown field.', [[homeBtn()]]);
     return;
   }
   const updated = updateTokenMeta(token.network, token.issuer, merged, new Date().toISOString());
@@ -3023,7 +3034,7 @@ async function handleEditImage(chatId, userId, session, msg) {
   const token = getTokenById(tokenId);
   if (!token || !ownsToken(userId, token)) {
     resetSession(userId, session.network);
-    await sendMessage(chatId, 'This edit is no longer available.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'This edit is no longer available.', [[homeBtn()]]);
     return;
   }
   const fileId = msg.photo?.length ? msg.photo[msg.photo.length - 1].file_id : msg.document?.file_id;
@@ -3059,13 +3070,13 @@ async function handleEditImage(chatId, userId, session, msg) {
 
 /* ---------- Fees ---------- */
 
-async function sendFees(chatId, userId, network) {
+async function sendFees(chatId, userId, network, messageId = null) {
   let info;
   try {
     info = getFeeInfo(network);
   } catch (error) {
-    await sendMessage(chatId, `Fee wallet is not configured correctly: ${esc(error.message)}`, [
-      [btn('Main menu', 'menu:home')],
+    await show(chatId, messageId, `Fee wallet is not configured correctly: ${esc(error.message)}`, [
+      [homeBtn()],
     ]);
     return;
   }
@@ -3078,7 +3089,7 @@ async function sendFees(chatId, userId, network) {
     /* ignore */
   }
   const text =
-    '<b>Launch fees</b>\n\n' +
+    '⚡ <b>Launch fees</b>\n\n' +
     `Fee: <b>${info.percent}%</b> of the XRP added to the AMM pool.\n` +
     'The fee is paid on top of the pool liquidity.\n' +
     'Examples: 10 XRP pool → 1 XRP fee. 50 XRP pool → 5 XRP fee. 100 XRP pool → 10 XRP fee.\n\n' +
@@ -3089,8 +3100,8 @@ async function sendFees(chatId, userId, network) {
     (info.custody
       ? 'This fee wallet is held by Ember. Set EMBER_FEE_ADDRESS to send fees to your own wallet.'
       : 'Fees go to the configured Ember fee wallet.');
-  await sendMessage(chatId, text, [
-    [btn('Refresh', 'menu:fees'), btn('Main menu', 'menu:home')],
+  await show(chatId, messageId, text, [
+    [btn('🔄 Refresh', 'menu:fees'), homeBtn()],
   ]);
 }
 
@@ -3102,7 +3113,7 @@ async function sendSniperKeys(chatId, userId, network) {
     backup = sniperWalletBackup(userId, network);
   } catch {
     await sendMessage(chatId, 'Could not read the sniper wallet keys.', [
-      [btn('Sniper', 'menu:sniper'), btn('Main menu', 'menu:home')],
+      [btn('Sniper', 'menu:sniper'), homeBtn()],
     ]);
     return;
   }
@@ -3114,14 +3125,14 @@ async function sendSniperKeys(chatId, userId, network) {
     `Private key:\n<code>${esc(backup.privateKey)}</code>\n\n` +
     'Anyone with the phrase or private key controls this wallet and the tokens it bought. ' +
     'Do not share them. Keep a copy offline.';
-  await sendMessage(chatId, text, [[btn('Sniper', 'menu:sniper'), btn('Main menu', 'menu:home')]]);
+  await sendMessage(chatId, text, [[btn('Sniper', 'menu:sniper'), homeBtn()]]);
 }
 
-async function sendSniper(chatId, userId, network) {
+async function sendSniper(chatId, userId, network, messageId = null) {
   const status = await sniperStatus(userId, network, getAccountBalanceDrops);
   const balance = status.exists ? `<b>${fmtDrops(status.balanceDrops)} XRP</b>` : 'not funded yet';
   const text =
-    '<b>Ember sniper</b>\n\n' +
+    '🎯 <b>Ember sniper</b>\n\n' +
     `Status: <b>${status.enabled ? 'enabled' : 'disabled'}</b>\n` +
     `Network: <b>${NETWORK_MAP[network].label}</b>\n` +
     `Buy amount per launch: <b>${fmtXrp(status.buyXrp)} XRP</b>\n` +
@@ -3130,23 +3141,25 @@ async function sendSniper(chatId, userId, network) {
     'This is your personal sniper wallet. It buys every token you launch in the same transaction that opens the pool, so it is the first buy. ' +
     'Send XRP to this wallet so it can buy. ' +
     'Send /sniper &lt;amount&gt; to change your buy amount. Example: /sniper 2';
-  await sendMessage(chatId, text, [
-    [btn('Show keys', 'sniper:keys')],
-    [btn('Refresh', 'menu:sniper'), btn('Main menu', 'menu:home')],
+  await show(chatId, messageId, text, [
+    [btn('🔑 Show keys', 'sniper:keys')],
+    [btn('🔄 Refresh', 'menu:sniper'), homeBtn()],
   ]);
 }
 
 /* ---------- Trade ---------- */
 
-async function sendTradePrompt(chatId, userId, network) {
+async function sendTradePrompt(chatId, userId, network, messageId = null) {
   const session = { state: 'trade', network, trade: { stage: 'ca' } };
   saveSession(userId, session);
-  await sendMessage(
+  await show(
     chatId,
-    '<b>Trade a token</b>\n\n' +
-      `Network: <b>${NETWORK_MAP[network].label}</b>\n\n` +
-      'Send the token issuer address (CA) to check your position and to buy or sell.',
-    [[btn('Cancel', 'trade:cancel')]],
+    messageId,
+    '📈 <b>Trade a token</b>\n\n' +
+      `🌐 Network: <b>${NETWORK_MAP[network].label}</b>\n\n` +
+      'Send the token issuer address (CA) to check your position and to buy or sell.\n\n' +
+      '<blockquote>You can also paste an issuer address at any time.</blockquote>',
+    [[btn('✖ Cancel', 'trade:cancel'), homeBtn()]],
   );
 }
 
@@ -3155,7 +3168,7 @@ async function showPosition(chatId, userId, network, token, prefix = '') {
   if (!walletRow) {
     await sendWallet(chatId, userId, network, { created: true });
     await sendMessage(chatId, 'Create and fund your wallet first, then send the CA again.', [
-      [btn('Fund wallet', 'menu:fund'), btn('Main menu', 'menu:home')],
+      [btn('Fund wallet', 'menu:fund'), homeBtn()],
     ]);
     return;
   }
@@ -3165,7 +3178,7 @@ async function showPosition(chatId, userId, network, token, prefix = '') {
     position = await tokenPosition({ network, address: walletRow.address, token });
   } catch (error) {
     await sendMessage(chatId, `Could not read the position: ${esc(error.message || 'ledger error')}`, [
-      [btn('Try again', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Try again', `trade:pos:${token.id}`), homeBtn()],
     ]);
     return;
   }
@@ -3198,12 +3211,12 @@ async function showPosition(chatId, userId, network, token, prefix = '') {
     } else {
       keyboard.push([btn('Buy XRP', `trade:buy:${token.id}`)]);
     }
-    keyboard.push([btn('Refresh', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')]);
+    keyboard.push([btn('Refresh', `trade:pos:${token.id}`), homeBtn()]);
     await sendMessage(chatId, lines.join('\n'), keyboard);
   } catch (error) {
     console.error('[bot] showPosition failed:', error);
     await sendMessage(chatId, `Could not show this token: ${esc(error?.message || 'unknown error')}`, [
-      [btn('Try again', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Try again', `trade:pos:${token.id}`), homeBtn()],
     ]);
   }
 }
@@ -3351,7 +3364,7 @@ async function handleTokenAddress(chatId, userId, network, raw) {
         await sendMessage(
           chatId,
           `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
-          [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+          [[btn('Try another CA', 'trade:ca'), homeBtn()]],
         );
         return;
       }
@@ -3365,7 +3378,7 @@ async function handleTokenAddress(chatId, userId, network, raw) {
       await sendMessage(
         chatId,
         `Could not read tokens for this issuer: ${esc(error?.message || 'ledger error')}`,
-        [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+        [[btn('Try another CA', 'trade:ca'), homeBtn()]],
       );
       return;
     }
@@ -3373,7 +3386,7 @@ async function handleTokenAddress(chatId, userId, network, raw) {
       await sendMessage(
         chatId,
         `No tokens found for <code>${esc(ref.issuer)}</code> on ${NETWORK_MAP[network].label}.`,
-        [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+        [[btn('Try another CA', 'trade:ca'), homeBtn()]],
       );
       return;
     }
@@ -3385,7 +3398,7 @@ async function handleTokenAddress(chatId, userId, network, raw) {
         await sendMessage(
           chatId,
           `Could not trade this token: ${esc(error?.message || 'no XRP pool found')}`,
-          [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+          [[btn('Try another CA', 'trade:ca'), homeBtn()]],
         );
         return;
       }
@@ -3402,7 +3415,7 @@ async function handleTokenAddress(chatId, userId, network, raw) {
     await sendMessage(
       chatId,
       `Could not trade this token: ${esc(error?.message || 'unknown error')}`,
-      [[btn('Try another CA', 'trade:ca'), btn('Main menu', 'menu:home')]],
+      [[btn('Try another CA', 'trade:ca'), homeBtn()]],
     );
   }
 }
@@ -3439,7 +3452,7 @@ async function executeBuy(chatId, userId, network, token, rawAmount) {
   const walletRow = getBotWallet(userId, network);
   if (!walletRow) {
     await sendMessage(chatId, 'You do not have a wallet on this network yet.', [
-      [btn('Create wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+      [btn('Create wallet', 'menu:wallet'), homeBtn()],
     ]);
     return;
   }
@@ -3482,11 +3495,11 @@ async function executeBuy(chatId, userId, network, token, rawAmount) {
       `Your XRP: <b>${fmtDrops(result.xrpBalanceDrops)} XRP</b>\n\n` +
       `Tx: ${explorerTx(network, result.txHash)}`;
     await sendMessage(chatId, text, [
-      [btn('Position', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Position', `trade:pos:${token.id}`), homeBtn()],
     ]);
   } catch (error) {
     await sendMessage(chatId, `Buy failed: ${esc(error.message || 'unknown error')}`, [
-      [btn('Try again', `trade:buy:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Try again', `trade:buy:${token.id}`), homeBtn()],
     ]);
   }
 }
@@ -3495,7 +3508,7 @@ async function executeSell(chatId, userId, network, token, amount) {
   const walletRow = getBotWallet(userId, network);
   if (!walletRow) {
     await sendMessage(chatId, 'You do not have a wallet on this network yet.', [
-      [btn('Create wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+      [btn('Create wallet', 'menu:wallet'), homeBtn()],
     ]);
     return;
   }
@@ -3525,11 +3538,11 @@ async function executeSell(chatId, userId, network, token, amount) {
       `Your XRP: <b>${fmtDrops(result.xrpBalanceDrops)} XRP</b>\n\n` +
       `Tx: ${explorerTx(network, result.txHash)}`;
     await sendMessage(chatId, text, [
-      [btn('Position', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Position', `trade:pos:${token.id}`), homeBtn()],
     ]);
   } catch (error) {
     await sendMessage(chatId, `Sell failed: ${esc(error.message || 'unknown error')}`, [
-      [btn('Position', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Position', `trade:pos:${token.id}`), homeBtn()],
     ]);
   }
 }
@@ -3549,13 +3562,13 @@ async function sellByPercent(chatId, userId, network, token, percent) {
     position = await tokenPosition({ network, address: walletRow.address, token });
   } catch (error) {
     await sendMessage(chatId, `Could not read your position: ${esc(error.message || 'ledger error')}`, [
-      [btn('Try again', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Try again', `trade:pos:${token.id}`), homeBtn()],
     ]);
     return;
   }
   if (position.tokenBalance <= 0) {
     await sendMessage(chatId, `You do not hold any ${esc(token.ticker)}.`, [
-      [btn('Position', `trade:pos:${token.id}`), btn('Main menu', 'menu:home')],
+      [btn('Position', `trade:pos:${token.id}`), homeBtn()],
     ]);
     return;
   }
@@ -3579,7 +3592,7 @@ async function handleTradeText(chatId, userId, session, text) {
   if (!token) {
     resetSession(userId, network);
     await sendMessage(chatId, 'This token is no longer in the Ember list.', [
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
@@ -3608,23 +3621,24 @@ async function handleTradeText(chatId, userId, session, text) {
 
 /* ---------- Developer earnings ---------- */
 
-async function sendEarnings(chatId, userId, network) {
+async function sendEarnings(chatId, userId, network, messageId = null) {
   const wallet = getBotWallet(userId, network);
   if (!wallet) {
-    await sendMessage(chatId, 'You do not have a wallet on this network yet.', [
-      [btn('Create wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+    await show(chatId, messageId, 'You do not have a wallet on this network yet.', [
+      [btn('👛 Create wallet', 'menu:wallet'), homeBtn()],
     ]);
     return;
   }
   const rows = listDevEarningsByOwner(wallet.address, network);
   if (!rows.length) {
-    await sendMessage(
+    await show(
       chatId,
-      `<b>Developer earnings</b>\n\n` +
+      messageId,
+      `💰 <b>Developer earnings</b>\n\n` +
         `No earnings on ${NETWORK_MAP[network].label} yet.\n\n` +
         `You earn <b>${fmtPercent(DEV_TRADE_FEE_PERCENT)}</b> of every trade on your token made in the bot or on the website. ` +
         'The fee is paid to your wallet with each trade.',
-      [[btn('Main menu', 'menu:home')]],
+      [[homeBtn()]],
     );
     return;
   }
@@ -3640,7 +3654,7 @@ async function sendEarnings(chatId, userId, network) {
     byToken.set(key, entry);
   }
   const lines = [
-    `<b>Developer earnings on ${NETWORK_MAP[network].label}</b>`,
+    `💰 <b>Developer earnings on ${NETWORK_MAP[network].label}</b>`,
     '',
     `Total: <b>${fmtDrops(total)} XRP</b>`,
     '',
@@ -3652,8 +3666,8 @@ async function sendEarnings(chatId, userId, network) {
     );
   }
   lines.push('', `Rate: ${fmtPercent(DEV_TRADE_FEE_PERCENT)} of every bot and website trade, paid to your wallet with each trade.`);
-  await sendMessage(chatId, lines.join('\n'), [
-    [btn('Refresh', 'menu:earnings'), btn('Main menu', 'menu:home')],
+  await show(chatId, messageId, lines.join('\n'), [
+    [btn('🔄 Refresh', 'menu:earnings'), homeBtn()],
   ]);
 }
 
@@ -3665,19 +3679,20 @@ function fmtEscrowStart(row) {
   return Number.isFinite(ms) ? fmtUnix(Math.floor(ms / 1000)) : '—';
 }
 
-async function sendEscrows(chatId, userId, network) {
+async function sendEscrows(chatId, userId, network, messageId = null) {
   const rows = listDevEscrowsByUser(userId, network);
   if (!rows.length) {
-    await sendMessage(
+    await show(
       chatId,
-      `<b>Your escrows on ${NETWORK_MAP[network].label}</b>\n\n` +
+      messageId,
+      `🔐 <b>Your escrows on ${NETWORK_MAP[network].label}</b>\n\n` +
         'No escrows yet. Escrow any token in your bot wallet and claim it back when the escrow ends.',
-      [[btn('New escrow', 'escrow:new')], [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+      [[btn('➕ New escrow', 'escrow:new')], [btn('👛 My wallet', 'menu:wallet'), homeBtn()]],
     );
     return;
   }
   const nowUnix = Math.floor(Date.now() / 1000);
-  const lines = [`<b>Your escrows on ${NETWORK_MAP[network].label}</b>`, ''];
+  const lines = [`🔐 <b>Your escrows on ${NETWORK_MAP[network].label}</b>`, ''];
   const keyboard = [];
   for (const row of rows.slice(0, 8)) {
     const status =
@@ -3692,20 +3707,20 @@ async function sendEscrows(chatId, userId, network) {
     );
     if (row.finish_tx_hash) lines.push(`Claim tx: ${explorerTx(network, row.finish_tx_hash)}`);
     if (row.status === 'pending' && nowUnix >= Number(row.finish_after)) {
-      keyboard.push([btn(`Claim $${row.ticker ?? 'tokens'}`, `escrow:release:${row.id}`)]);
+      keyboard.push([btn(`🎁 Claim $${row.ticker ?? 'tokens'}`, `escrow:release:${row.id}`)]);
     }
     lines.push('');
   }
-  keyboard.unshift([btn('New escrow', 'escrow:new')]);
-  keyboard.push([btn('Refresh', 'menu:escrow'), btn('Main menu', 'menu:home')]);
-  await sendMessage(chatId, lines.join('\n'), keyboard);
+  keyboard.unshift([btn('➕ New escrow', 'escrow:new')]);
+  keyboard.push([btn('🔄 Refresh', 'menu:escrow'), homeBtn()]);
+  await show(chatId, messageId, lines.join('\n'), keyboard);
 }
 
 async function startNewEscrow(chatId, userId, network) {
   const wallet = getBotWallet(userId, network);
   if (!wallet) {
     await sendMessage(chatId, 'Create a wallet first. Then you can escrow tokens from it.', [
-      [btn('Create wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+      [btn('Create wallet', 'menu:wallet'), homeBtn()],
     ]);
     return;
   }
@@ -3718,14 +3733,14 @@ async function startNewEscrow(chatId, userId, network) {
   } catch (error) {
     if (error.rpcCode !== 'actNotFound') {
       await sendMessage(chatId, 'Could not read your tokens from the XRP Ledger right now. Try again.', [
-        [btn('Try again', 'escrow:new'), btn('Main menu', 'menu:home')],
+        [btn('Try again', 'escrow:new'), homeBtn()],
       ]);
       return;
     }
   }
   if (!lines.length) {
     await sendMessage(chatId, 'You have no tokens in your bot wallet on this network. Buy or receive a token first.', [
-      [btn('Trade', 'menu:trade'), btn('Main menu', 'menu:home')],
+      [btn('Trade', 'menu:trade'), homeBtn()],
     ]);
     return;
   }
@@ -3764,7 +3779,7 @@ async function startNewEscrow(chatId, userId, network) {
         (oldHoldings.length
           ? `\n\nOld tokens: ${oldHoldings.map((item) => `$${esc(item.ticker)}`).join(', ')}`
           : ''),
-      [[btn('Trade', 'menu:trade'), btn('Main menu', 'menu:home')]],
+      [[btn('Trade', 'menu:trade'), homeBtn()]],
     );
     return;
   }
@@ -3798,7 +3813,7 @@ async function promptEscrowAmount(chatId, userId, session, index) {
   }
   if (!item.lockable) {
     await sendMessage(chatId, `$${esc(item.ticker)}: ${esc(TOKEN_ESCROW_FLAG_MESSAGE)}`, [
-      [btn('Choose another token', 'escrow:new'), btn('Main menu', 'menu:home')],
+      [btn('Choose another token', 'escrow:new'), homeBtn()],
     ]);
     return;
   }
@@ -3992,7 +4007,7 @@ async function executeNewEscrow(chatId, userId, network, callbackId = null) {
         `End date: <b>${fmtUnix(finishUnix)}</b>\n\n` +
         'Open Escrows after the end date and tap Claim to return the tokens to your wallet.\n\n' +
         `Tx: ${explorerTx(network, sent.hash)}`,
-      [[btn('View escrows', 'menu:escrow')], [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+      [[btn('View escrows', 'menu:escrow')], [btn('My wallet', 'menu:wallet'), homeBtn()]],
     );
   } catch (error) {
     const raw = error?.message ?? 'Escrow failed.';
@@ -4026,7 +4041,7 @@ async function finishEscrowFor(escrow, wallet) {
         `${fmtToken(escrow.amount)} ${esc(escrow.ticker ?? 'tokens')} moved to your wallet on ` +
         `${NETWORK_MAP[escrow.network]?.label ?? escrow.network}.\n\n` +
         `Tx: ${explorerTx(escrow.network, hash)}`,
-      [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+      [[btn('My wallet', 'menu:wallet'), homeBtn()]],
     );
   }
   return hash;
@@ -4035,25 +4050,25 @@ async function finishEscrowFor(escrow, wallet) {
 async function releaseEscrowById(chatId, userId, escrowId) {
   const escrow = getDevEscrow(escrowId);
   if (!escrow || String(escrow.telegram_user_id) !== String(userId)) {
-    await sendMessage(chatId, 'Escrow not found.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Escrow not found.', [[homeBtn()]]);
     return;
   }
   if (escrow.status !== 'pending') {
     await sendMessage(chatId, `This escrow is already ${esc(escrow.status)}.`, [
-      [btn('Escrows', 'menu:escrow'), btn('Main menu', 'menu:home')],
+      [btn('Escrows', 'menu:escrow'), homeBtn()],
     ]);
     return;
   }
   const nowUnix = Math.floor(Date.now() / 1000);
   if (nowUnix < Number(escrow.finish_after) + 4) {
     await sendMessage(chatId, `This escrow can be released after ${fmtUnix(escrow.finish_after)}.`, [
-      [btn('Escrows', 'menu:escrow'), btn('Main menu', 'menu:home')],
+      [btn('Escrows', 'menu:escrow'), homeBtn()],
     ]);
     return;
   }
   const walletRow = getBotWallet(userId, escrow.network);
   if (!walletRow) {
-    await sendMessage(chatId, 'This wallet is not on this network.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'This wallet is not on this network.', [[homeBtn()]]);
     return;
   }
   const wallet = walletFromRow(walletRow);
@@ -4066,7 +4081,7 @@ async function releaseEscrowById(chatId, userId, escrowId) {
   } catch (error) {
     const message = error?.message ?? 'Escrow release failed.';
     await sendMessage(chatId, `Escrow release failed: ${esc(message)}`, [
-      [btn('Try again', `escrow:release:${escrow.id}`), btn('Main menu', 'menu:home')],
+      [btn('Try again', `escrow:release:${escrow.id}`), homeBtn()],
     ]);
   }
 }
@@ -4098,7 +4113,7 @@ async function checkPendingEscrows() {
                   hasPassword(walletRow)
                     ? 'Tap Release escrow and enter your password to move the tokens to your wallet.'
                     : 'The bot does not keep your wallet key in memory now. Tap Release escrow and send your key to move the tokens to your wallet.',
-                [[btn('Release escrow', `escrow:release:${escrow.id}`)], [btn('Main menu', 'menu:home')]],
+                [[btn('Release escrow', `escrow:release:${escrow.id}`)], [homeBtn()]],
               );
             }
           }
@@ -4146,20 +4161,20 @@ async function submitWalletTx(client, wallet, tx) {
 async function claimDevAllocation(chatId, userId, claimId) {
   const claim = getDevClaim(claimId);
   if (!claim || String(claim.telegram_user_id) !== String(userId)) {
-    await sendMessage(chatId, 'Dev claim not found.', [[btn('My tokens', 'menu:tokens'), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Dev claim not found.', [[btn('My tokens', 'menu:tokens'), homeBtn()]]);
     return;
   }
   const claimNetwork = claim.network;
   if (claim.status !== 'pending') {
     await sendMessage(chatId, `This dev allocation is already ${esc(claim.status)}.`, [
-      [btn('My tokens', 'menu:tokens'), btn('Main menu', 'menu:home')],
+      [btn('My tokens', 'menu:tokens'), homeBtn()],
     ]);
     return;
   }
   const walletRow = getBotWallet(userId, claimNetwork);
   if (!walletRow || walletRow.address !== claim.owner) {
     await sendMessage(chatId, 'This claim belongs to your old wallet. Import that wallet again to claim it.', [
-      [btn('My tokens', 'menu:tokens'), btn('Main menu', 'menu:home')],
+      [btn('My tokens', 'menu:tokens'), homeBtn()],
     ]);
     return;
   }
@@ -4172,11 +4187,11 @@ async function claimDevAllocation(chatId, userId, claimId) {
   try {
     fulfillment = decryptSecret(claim.encrypted_fulfillment);
   } catch {
-    await sendMessage(chatId, 'The claim key could not be read from the server.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'The claim key could not be read from the server.', [[homeBtn()]]);
     return;
   }
   if (!fulfillment || !claim.escrow_condition || !claim.escrow_sequence) {
-    await sendMessage(chatId, 'The claim data is incomplete. Contact support.', [[btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'The claim data is incomplete. Contact support.', [[homeBtn()]]);
     return;
   }
   const label = NETWORK_MAP[claimNetwork]?.label ?? claimNetwork;
@@ -4203,7 +4218,7 @@ async function claimDevAllocation(chatId, userId, claimId) {
           chatId,
           `Your wallet needs at least <b>${fmtDrops(needed)} XRP</b> to open the trust line for $${esc(claim.ticker ?? 'tokens')}. ` +
             `It has ${fmtDrops(balance)} XRP. Add XRP and tap Claim again.`,
-          [[btn('Fund wallet', 'menu:fund'), btn('My tokens', 'menu:tokens')], [btn('Main menu', 'menu:home')]],
+          [[btn('Fund wallet', 'menu:fund'), btn('My tokens', 'menu:tokens')], [homeBtn()]],
         );
         return;
       }
@@ -4229,7 +4244,7 @@ async function claimDevAllocation(chatId, userId, claimId) {
         `Tx: ${explorerTx(claimNetwork, hash)}`,
       [
         [btn('My wallet', 'menu:wallet'), btn('My tokens', 'menu:tokens')],
-        [btn('Main menu', 'menu:home')],
+        [homeBtn()],
       ],
     );
   } catch (error) {
@@ -4237,7 +4252,7 @@ async function claimDevAllocation(chatId, userId, claimId) {
     console.error('[bot] dev claim failed:', message);
     await sendMessage(chatId, `Could not claim $${esc(claim.ticker ?? 'tokens')}: ${esc(message)}`, [
       [btn('Try again', `devclaim:${claim.id}`), btn('My tokens', 'menu:tokens')],
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
   } finally {
     try {
@@ -4252,9 +4267,13 @@ async function claimDevAllocation(chatId, userId, claimId) {
 
 async function handleCommand(chatId, userId, network, command, args) {
   switch (command) {
-    case 'start':
-      await sendMainMenu(chatId, userId, network);
+    case 'start': {
+      const prefix = getBotWallet(userId, network)
+        ? ''
+        : '👋 <b>Welcome to Ember!</b>\nCreate a wallet to get started. It takes one tap.';
+      await sendMainMenu(chatId, userId, network, prefix);
       return;
+    }
     case 'help':
       await sendHelp(chatId, userId, network);
       return;
@@ -4274,7 +4293,7 @@ async function handleCommand(chatId, userId, network, command, args) {
       await sendMessage(
         chatId,
         '<b>Keys locked</b>\n\nThe bot no longer has your wallet key in memory. It will ask for your password or key again before launch, trade or escrow.',
-        [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+        [[btn('My wallet', 'menu:wallet'), homeBtn()]],
       );
       return;
     }
@@ -4319,14 +4338,14 @@ async function handleCommand(chatId, userId, network, command, args) {
           await sendMessage(
             chatId,
             'Send /sniper &lt;amount&gt; with an amount from 0.01 to 100000 XRP. Example: /sniper 2',
-            [[btn('Main menu', 'menu:home')]],
+            [[homeBtn()]],
           );
           return;
         }
         await sendMessage(
           chatId,
           `Sniper buy amount is now <b>${fmtXrp(value)} XRP</b> on ${NETWORK_MAP[network].label}.`,
-          [[btn('Sniper', 'menu:sniper'), btn('Main menu', 'menu:home')]],
+          [[btn('Sniper', 'menu:sniper'), homeBtn()]],
         );
         return;
       }
@@ -4353,7 +4372,7 @@ async function handleCommand(chatId, userId, network, command, args) {
         : null;
       if (!token) {
         await sendMessage(chatId, `No token $${esc(ticker)} from your wallet on ${NETWORK_MAP[network].label}.`, [
-          [btn('My tokens', 'menu:tokens'), btn('Main menu', 'menu:home')],
+          [btn('My tokens', 'menu:tokens'), homeBtn()],
         ]);
         return;
       }
@@ -4362,7 +4381,7 @@ async function handleCommand(chatId, userId, network, command, args) {
     }
     default:
       await sendMessage(chatId, 'Unknown command. Send /help to see the commands.', [
-        [btn('Main menu', 'menu:home')],
+        [homeBtn()],
       ]);
   }
 }
@@ -4404,7 +4423,7 @@ async function handleMessage(msg) {
       return;
     }
     await sendMessage(chatId, 'Send /launch to start a launch, or /mytokens to edit a token.', [
-      [btn('Main menu', 'menu:home')],
+      [homeBtn()],
     ]);
     return;
   }
@@ -4481,7 +4500,7 @@ async function handleMessage(msg) {
           [btn('Set password', 'wallet:password')],
           [btn('Show keys', 'wallet:keys'), btn('Lock keys', 'wallet:lock')],
           [btn('Fund wallet', 'menu:fund'), btn('Refresh balance', 'wallet:refresh')],
-          [btn('Launch token', 'menu:launch'), btn('Main menu', 'menu:home')],
+          [btn('Launch token', 'menu:launch'), homeBtn()],
         ],
       );
     } catch (error) {
@@ -4522,17 +4541,17 @@ async function handleCallback(cb) {
 
   if (data === 'menu:home') {
     await answerCallback(cb.id);
-    await sendMainMenu(chatId, userId, network);
+    await sendMainMenu(chatId, userId, network, '', messageId);
     return;
   }
   if (data === 'menu:help') {
     await answerCallback(cb.id);
-    await sendHelp(chatId, userId, network);
+    await sendHelp(chatId, userId, network, messageId);
     return;
   }
   if (data === 'menu:wallet') {
     await answerCallback(cb.id);
-    await sendWallet(chatId, userId, network, { created: !getBotWallet(userId, network) });
+    await sendWallet(chatId, userId, network, { created: !getBotWallet(userId, network), messageId });
     return;
   }
   if (data === 'menu:launch') {
@@ -4542,14 +4561,14 @@ async function handleCallback(cb) {
   }
   if (data === 'menu:presales') {
     await answerCallback(cb.id);
-    await showPresales(chatId, userId, network);
+    await showPresales(chatId, userId, network, messageId);
     return;
   }
   if (data === 'launch:mode:instant' || data === 'launch:mode:presale') {
     await answerCallback(cb.id);
     if (session.state !== 'launch' || session.launch?.stage !== 'mode' || !getBotWallet(userId, network)) {
       await sendMessage(chatId, 'That step is not active. Send /launch to start again.', [
-        [btn('Main menu', 'menu:home')],
+        [homeBtn()],
       ]);
       return;
     }
@@ -4565,7 +4584,7 @@ async function handleCallback(cb) {
     }
     await answerCallback(cb.id);
     if (rest.startsWith('view:')) {
-      await showPresaleDetail(chatId, userId, network, rest.slice('view:'.length));
+      await showPresaleDetail(chatId, userId, network, rest.slice('view:'.length), messageId);
       return;
     }
     if (rest.startsWith('contribute:')) {
@@ -4604,37 +4623,37 @@ async function handleCallback(cb) {
       await applyPresaleLock(chatId, userId, session, rest.slice('lock:'.length));
       return;
     }
-    await sendMessage(chatId, 'Unknown presale action.', [[btn('Presales', 'menu:presales'), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, 'Unknown presale action.', [[btn('Presales', 'menu:presales'), homeBtn()]]);
     return;
   }
   if (data === 'menu:fund') {
     await answerCallback(cb.id);
-    await sendFundMenu(chatId, userId, network);
+    await sendFundMenu(chatId, userId, network, messageId);
     return;
   }
   if (data === 'menu:tokens') {
     await answerCallback(cb.id);
-    await showMyTokens(chatId, userId, network);
+    await showMyTokens(chatId, userId, network, messageId);
     return;
   }
   if (data === 'menu:trade') {
     await answerCallback(cb.id);
-    await sendTradePrompt(chatId, userId, network);
+    await sendTradePrompt(chatId, userId, network, messageId);
     return;
   }
   if (data === 'menu:earnings') {
     await answerCallback(cb.id);
-    await sendEarnings(chatId, userId, network);
+    await sendEarnings(chatId, userId, network, messageId);
     return;
   }
   if (data === 'menu:escrow') {
     await answerCallback(cb.id);
-    await sendEscrows(chatId, userId, network);
+    await sendEscrows(chatId, userId, network, messageId);
     return;
   }
   if (data === 'trade:ca') {
     await answerCallback(cb.id);
-    await sendTradePrompt(chatId, userId, network);
+    await sendTradePrompt(chatId, userId, network, messageId);
     return;
   }
   if (data === 'trade:cancel') {
@@ -4647,7 +4666,7 @@ async function handleCallback(cb) {
     await answerCallback(cb.id);
     const token = await resolveToken(data.slice('trade:pos:'.length));
     if (!token) {
-      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[homeBtn()]]);
       return;
     }
     await showPosition(chatId, userId, network, token);
@@ -4657,7 +4676,7 @@ async function handleCallback(cb) {
     await answerCallback(cb.id);
     const token = await resolveToken(data.slice('trade:buy:'.length));
     if (!token) {
-      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[homeBtn()]]);
       return;
     }
     await promptBuy(chatId, userId, network, token);
@@ -4668,7 +4687,7 @@ async function handleCallback(cb) {
     const parts = data.slice('trade:buyq:'.length).split(':');
     const token = await resolveToken(parts[0]);
     if (!token) {
-      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[homeBtn()]]);
       return;
     }
     await executeBuy(chatId, userId, network, token, parts[1] ?? '');
@@ -4678,7 +4697,7 @@ async function handleCallback(cb) {
     await answerCallback(cb.id);
     const token = await resolveToken(data.slice('trade:sellcustom:'.length));
     if (!token) {
-      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'This token is no longer in the Ember list.', [[homeBtn()]]);
       return;
     }
     await promptSellCustom(chatId, userId, network, token);
@@ -4689,13 +4708,13 @@ async function handleCallback(cb) {
     const rest = data.slice('trade:sell:'.length);
     const split = rest.lastIndexOf(':');
     if (split < 0) {
-      await sendMessage(chatId, 'Unknown trade action.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'Unknown trade action.', [[homeBtn()]]);
       return;
     }
     const token = await resolveToken(rest.slice(0, split));
     const percent = Number(rest.slice(split + 1));
     if (!token || !Number.isFinite(percent) || percent <= 0 || percent > 100) {
-      await sendMessage(chatId, 'Unknown trade action.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'Unknown trade action.', [[homeBtn()]]);
       return;
     }
     await sellByPercent(chatId, userId, network, token, percent);
@@ -4703,12 +4722,12 @@ async function handleCallback(cb) {
   }
   if (data === 'menu:fees') {
     await answerCallback(cb.id);
-    await sendFees(chatId, userId, network);
+    await sendFees(chatId, userId, network, messageId);
     return;
   }
   if (data === 'menu:sniper') {
     await answerCallback(cb.id);
-    await sendSniper(chatId, userId, network);
+    await sendSniper(chatId, userId, network, messageId);
     return;
   }
   if (data === 'sniper:keys') {
@@ -4718,7 +4737,7 @@ async function handleCallback(cb) {
   }
   if (data === 'menu:network') {
     await answerCallback(cb.id);
-    await sendNetworkMenu(chatId, userId, network);
+    await sendNetworkMenu(chatId, userId, network, messageId);
     return;
   }
   if (data.startsWith('net:')) {
@@ -4729,7 +4748,7 @@ async function handleCallback(cb) {
     }
     resetSession(userId, next);
     await answerCallback(cb.id, `Network: ${NETWORK_MAP[next].label}`);
-    await sendMainMenu(chatId, userId, next, `Switched to ${NETWORK_MAP[next].label}.`);
+    await sendMainMenu(chatId, userId, next, `Switched to ${NETWORK_MAP[next].label}.`, messageId);
     return;
   }
   if (data === 'escrow:new') {
@@ -4772,7 +4791,7 @@ async function handleCallback(cb) {
   if (data === 'escrow:cancel') {
     await answerCallback(cb.id, 'Escrow cancelled.');
     resetSession(userId, network);
-    await sendEscrows(chatId, userId, network);
+    await sendEscrows(chatId, userId, network, messageId);
     return;
   }
   if (data === 'escrow:release' || data.startsWith('escrow:release:')) {
@@ -4781,7 +4800,7 @@ async function handleCallback(cb) {
     const rows = listDevEscrowsByUser(userId, network);
     const target = escrowId || rows.find((row) => row.status === 'pending')?.id;
     if (!target) {
-      await sendMessage(chatId, 'Escrow not found.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'Escrow not found.', [[homeBtn()]]);
       return;
     }
     await releaseEscrowById(chatId, userId, target);
@@ -4794,7 +4813,7 @@ async function handleCallback(cb) {
   }
   if (data === 'wallet:refresh') {
     await answerCallback(cb.id, 'Balance refreshed.');
-    await sendWallet(chatId, userId, network);
+    await sendWallet(chatId, userId, network, { messageId });
     return;
   }
   if (data === 'wallet:keys') {
@@ -4813,7 +4832,7 @@ async function handleCallback(cb) {
     await sendMessage(
       chatId,
       '<b>Keys locked</b>\n\nThe bot no longer has your wallet key in memory. It will ask for your password or key again before launch, trade or escrow.',
-      [[btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')]],
+      [[btn('My wallet', 'menu:wallet'), homeBtn()]],
     );
     return;
   }
@@ -4822,7 +4841,7 @@ async function handleCallback(cb) {
     const row = getBotWallet(userId, network);
     if (!row || !hasStoredKey(row)) {
       await sendMessage(chatId, 'This wallet has no key copy on the server.', [
-        [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+        [btn('My wallet', 'menu:wallet'), homeBtn()],
       ]);
       return;
     }
@@ -4859,7 +4878,7 @@ async function handleCallback(cb) {
           : 'The old copy could not be read and was removed. Import your wallet key to use the wallet again.'),
       [
         [btn('Show keys', 'wallet:keys'), btn('Lock keys', 'wallet:lock')],
-        [btn('My wallet', 'menu:wallet'), btn('Main menu', 'menu:home')],
+        [btn('My wallet', 'menu:wallet'), homeBtn()],
       ],
     );
     return;
@@ -4909,7 +4928,7 @@ async function handleCallback(cb) {
   if (data.startsWith('flow:skip:')) {
     await answerCallback(cb.id);
     if (session.state !== 'launch') {
-      await sendMessage(chatId, 'No launch is in progress. Send /launch to start.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'No launch is in progress. Send /launch to start.', [[homeBtn()]]);
       return;
     }
     await handleLaunchSkip(chatId, userId, session, data.slice('flow:skip:'.length));
@@ -4968,7 +4987,7 @@ async function handleCallback(cb) {
     await answerCallback(cb.id);
     const token = getTokenById(data.slice('launchkeys:'.length));
     if (!token || !ownsToken(userId, token)) {
-      await sendMessage(chatId, 'Only the wallet that launched this token can view its keys.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'Only the wallet that launched this token can view its keys.', [[homeBtn()]]);
       return;
     }
     const lines = [`<b>Launch wallet keys for $${esc(token.ticker)}</b>`, ''];
@@ -4997,7 +5016,7 @@ async function handleCallback(cb) {
       lines.push('');
     }
     lines.push('Anyone with these keys controls those wallets. Keep them safe. Delete this message after you save them.');
-    await sendMessage(chatId, lines.join('\n'), [[btn('Back', `edit:menu:${token.id}`), btn('Main menu', 'menu:home')]]);
+    await sendMessage(chatId, lines.join('\n'), [[btn('Back', `edit:menu:${token.id}`), homeBtn()]]);
     return;
   }
   if (data === 'launch:resume') {
@@ -5014,7 +5033,7 @@ async function handleCallback(cb) {
     const rest = data.slice('edit:field:'.length);
     const split = rest.lastIndexOf(':');
     if (split < 0) {
-      await sendMessage(chatId, 'Unknown edit action.', [[btn('Main menu', 'menu:home')]]);
+      await sendMessage(chatId, 'Unknown edit action.', [[homeBtn()]]);
       return;
     }
     await promptEditField(chatId, userId, rest.slice(0, split), rest.slice(split + 1));
@@ -5030,16 +5049,19 @@ async function handleCallback(cb) {
 }
 
 async function handleUpdate(update) {
+  const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
+  if (chatId) {
+    void tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
+  }
   try {
     if (update.message) await handleMessage(update.message);
     else if (update.callback_query) await handleCallback(update.callback_query);
   } catch (error) {
     console.error('[bot] update failed:', error);
-    const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
     if (chatId) {
       try {
         await sendMessage(chatId, `Something went wrong: ${esc(error?.message || 'unknown error')}. Try again, or send /cancel.`, [
-          [btn('Main menu', 'menu:home')],
+          [homeBtn()],
         ]);
       } catch {
         /* ignore */

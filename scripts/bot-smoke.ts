@@ -40,6 +40,8 @@ interface MockMessage {
   keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
   edited: boolean;
   photo?: string;
+  /** Bumped on each send and edit, so waits see menu edits too. */
+  seq: number;
 }
 
 interface MockUpdate {
@@ -53,6 +55,7 @@ const queuedUpdates: MockUpdate[] = [];
 const calls: Array<{ method: string; payload: Record<string, unknown> }> = [];
 let nextUpdateId = 1;
 let nextMessageId = 1;
+let nextSeq = 0;
 let mockPort = 0;
 let botLog = '';
 
@@ -108,6 +111,7 @@ const telegramServer = http.createServer((req, res) => {
         text,
         keyboard: flattenKeyboard(payload.reply_markup),
         edited: false,
+        seq: ++nextSeq,
       });
       send({ message_id, chat: { id: chatId, type: 'private' }, text });
     } else if (method === 'sendPhoto') {
@@ -120,6 +124,7 @@ const telegramServer = http.createServer((req, res) => {
         keyboard: [],
         edited: false,
         photo: String(payload.photo ?? ''),
+        seq: ++nextSeq,
       });
       send({ message_id, chat: { id: chatId, type: 'supergroup' }, caption: text });
     } else if (method === 'editMessageText') {
@@ -130,6 +135,7 @@ const telegramServer = http.createServer((req, res) => {
         existing.text = text;
         existing.keyboard = flattenKeyboard(payload.reply_markup);
         existing.edited = true;
+        existing.seq = ++nextSeq;
       }
       send({ message_id, chat: { id: chatId, type: 'private' }, text });
     } else if (method === 'getFile') {
@@ -143,7 +149,7 @@ const telegramServer = http.createServer((req, res) => {
 });
 
 function mark(): number {
-  return messages.length;
+  return nextSeq;
 }
 
 function findButton(message: MockMessage, textOrData: string): { text: string; callback_data?: string; url?: string } | null {
@@ -163,7 +169,9 @@ async function waitForMessage(
 ): Promise<MockMessage> {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    const found = messages.slice(fromIndex).find(predicate);
+    const found = messages
+      .filter((m) => m.seq > fromIndex && predicate(m))
+      .sort((a, b) => a.seq - b.seq)[0];
     if (found) return found;
     if (botExited) throw new Error(`Bot exited before: ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 150));

@@ -16,9 +16,9 @@
     "smoke:bot": "tsx scripts/bot-smoke.ts"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.3",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
-    "@fontsource/instrument-serif": "^5.3.1",
     "@noble/curves": "^2.5.1",
     "@scure/bip39": "^2.5.0",
     "express": "^5.3.0",

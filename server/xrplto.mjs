@@ -62,28 +62,44 @@ function cached(key, ttl, loader) {
 }
 
 async function xrplToFetch(path, { raw = false } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const headers = { Accept: 'application/json' };
-    if (API_KEY) headers['X-Api-Key'] = API_KEY;
-    const response = await fetch(`${BASE}${path}`, { headers, signal: controller.signal });
-    if (raw) {
-      if (!response.ok) throw new Error(`xrpl.to returned HTTP ${response.status}.`);
-      return {
-        type: response.headers.get('content-type') ?? 'application/octet-stream',
-        buffer: Buffer.from(await response.arrayBuffer()),
-      };
-    }
-    const json = await response.json().catch(() => null);
-    if (!response.ok || !json || json.success === false) {
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const headers = { Accept: 'application/json' };
+      if (API_KEY) headers['X-Api-Key'] = API_KEY;
+      const response = await fetch(`${BASE}${path}`, { headers, signal: controller.signal });
+      if (raw) {
+        if (!response.ok) throw new Error(`xrpl.to returned HTTP ${response.status}.`);
+        return {
+          type: response.headers.get('content-type') ?? 'application/octet-stream',
+          buffer: Buffer.from(await response.arrayBuffer()),
+        };
+      }
+      const json = await response.json().catch(() => null);
+      if (response.ok && json && json.success !== false) return json;
       const reason = json?.error ?? `HTTP ${response.status}`;
-      throw new Error(`xrpl.to: ${reason}`);
+      lastError = new Error(`xrpl.to: ${reason}`);
+      const rateLimited = response.status === 429 || /rate limit/i.test(String(reason));
+      if (rateLimited && attempt === 0) {
+        const retryAfter = Number(json?.retryAfter ?? response.headers.get('retry-after') ?? 2);
+        await new Promise((resolve) => setTimeout(resolve, Math.min(5000, Math.max(1000, retryAfter * 1000))));
+        continue;
+      }
+      throw lastError;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      throw lastError;
+    } finally {
+      clearTimeout(timer);
     }
-    return json;
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastError ?? new Error('xrpl.to request failed.');
 }
 
 function normalizeToken(t) {

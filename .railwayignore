@@ -9,3 +9,6 @@ server/data
 shots
 media
 .git
+# Bot-only container files. Railway uses nixpacks.toml for the website and API.
+Dockerfile
+docker-compose.yml

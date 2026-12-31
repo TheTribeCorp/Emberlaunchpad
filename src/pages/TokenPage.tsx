@@ -35,6 +35,7 @@ import {
   formatPrice,
   formatTokenAmount,
   formatXrp,
+  shortAddress,
   shortHash,
   splitTokenSupply,
   timeAgo,

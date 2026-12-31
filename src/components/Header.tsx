@@ -65,6 +65,9 @@ export function Header() {
               <NavLink to="/trade" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
                 Trade
               </NavLink>
+              <NavLink to="/farm" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                Farm
+              </NavLink>
               <NavLink to="/presales" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
                 Presales
               </NavLink>
@@ -160,6 +163,9 @@ export function Header() {
               </NavLink>
               <NavLink to="/trade" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
                 Trade tokens
+              </NavLink>
+              <NavLink to="/farm" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
+                Farm liquidity
               </NavLink>
               <NavLink to="/presale" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
                 Create a presale

@@ -1,0 +1,20 @@
+{
+  "minClaim": "1",
+  "pools": [
+    {
+      "id": "ember-xrp",
+      "network": "mainnet",
+      "issuer": "r3hgE8Uu6T45FZgonYGZePWn5vZNaVBahF",
+      "currencyCode": "454D424552000000000000000000000000000000",
+      "name": "Ember",
+      "ticker": "EMBER",
+      "rewardTicker": "EMBER",
+      "rewardCurrency": "454D424552000000000000000000000000000000",
+      "rewardIssuer": "r3hgE8Uu6T45FZgonYGZePWn5vZNaVBahF",
+      "rewardBudget": "250000",
+      "durationDays": 30,
+      "season": 1,
+      "tokenTrustLimit": "1000000000"
+    }
+  ]
+}

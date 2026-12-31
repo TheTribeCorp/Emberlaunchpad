@@ -19,6 +19,7 @@ import {
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 2 * 60 * 1000;
+const AUTH_PURPOSES = ['launch', 'edit', 'escrow', 'farm'];
 
 function requestOrigin(req) {
   const origin = req.get('origin');
@@ -153,7 +154,7 @@ export function createNonce(req, res) {
   const { address, network, purpose } = req.body ?? {};
   if (!isAddress(address)) throw new ApiError(400, 'Enter a valid XRPL address.');
   if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
-  if (!['launch', 'edit', 'escrow'].includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
+  if (!AUTH_PURPOSES.includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
 
   const nonce = crypto.randomBytes(16).toString('hex');
   const now = Date.now();
@@ -175,7 +176,7 @@ export function verifyAuth(req, res) {
     throw new ApiError(400, 'Sign-in nonce is invalid.');
   }
   if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
-  if (!['launch', 'edit', 'escrow'].includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
+  if (!AUTH_PURPOSES.includes(purpose)) throw new ApiError(400, 'Unknown sign-in purpose.');
   if (!proof || typeof proof !== 'object') throw new ApiError(400, 'Sign-in proof is missing.');
 
   const challenge = getChallenge(nonce);
@@ -223,11 +224,11 @@ export function requireSession(...purposes) {
   return (req, _res, next) => {
     const header = req.get('authorization') ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (!token) return next(new ApiError(401, 'Sign in with the token launcher wallet first.'));
+    if (!token) return next(new ApiError(401, 'Sign in with your wallet first.'));
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const session = getSession(tokenHash);
     if (!session || session.expires_at < Date.now()) {
-      return next(new ApiError(401, 'Your edit session expired. Sign in again.'));
+      return next(new ApiError(401, 'Your wallet session expired. Sign in again.'));
     }
     if (purposes.length && !purposes.includes(session.purpose)) {
       return next(new ApiError(403, 'This session cannot do that action.'));

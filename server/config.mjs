@@ -80,6 +80,7 @@ export const AUTH_STATEMENTS = {
   launch: 'Authorize Ember to register this token launch in its public registry.',
   edit: "Authorize Ember to update this token's public metadata.",
   escrow: 'Authorize Ember to record this token escrow in your escrow list.',
+  farm: 'Authorize Ember to register this wallet for farming rewards and send claims to it.',
 };
 
 export const TX_KEYS = [

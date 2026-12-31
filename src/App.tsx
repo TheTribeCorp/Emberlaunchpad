@@ -16,6 +16,7 @@ const FundPage = lazy(() => import('./pages/FundPage'));
 const EscrowPage = lazy(() => import('./pages/EscrowPage'));
 const PresaleCreatePage = lazy(() => import('./pages/PresaleCreatePage'));
 const PresalesPage = lazy(() => import('./pages/PresalesPage'));
+const FarmPage = lazy(() => import('./pages/FarmPage'));
 
 function ScrollManager() {
   const location = useLocation();
@@ -84,6 +85,7 @@ export default function App() {
                   <Route path="/token/:network/:issuer/edit" element={<EditPage />} />
                   <Route path="/fund/:id" element={<FundPage />} />
                   <Route path="/escrow" element={<EscrowPage />} />
+                  <Route path="/farm" element={<FarmPage />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </Suspense>

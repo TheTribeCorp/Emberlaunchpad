@@ -110,6 +110,18 @@ The deploy was done from this folder with the Railway CLI (`railway up`). To sen
 
 The volume starts empty. Tokens, earnings and presales show on the website only after the bot writes them to the same database. To share data with the bot, run the bot on the same volume or copy the SQLite file into `/data`.
 
+### Ember Farm on the website
+
+The website serves the farm page at `/farm`. It uses the same API server for `/api/farm/*`, and the API process runs the reward sync worker. No extra service is needed.
+
+Set these variables on the website service before the season starts:
+
+- `EMBER_FARM_REWARD_SEED` = family seed of the Mainnet reward wallet. It must hold EMBER for claims and XRP for network fees. Without it, farmers keep earning and claims stay paused.
+- `EMBER_FARM_REWARD_BUDGET` = Season 1 reward budget in EMBER. Default is `250000`. This is used only when the season is first created.
+- `EMBER_FARM_DURATION_DAYS` = Season 1 length in days. Default is `30`. This is used only when the season is first created.
+
+The API creates Season 1 when it first runs. Set the budget and length before the first start if you want values other than the defaults. Keep the `/data` volume, because reward accounts and claims are stored in SQLite.
+
 ## Move data from another machine (optional)
 
 Stop the bot, then copy the SQLite file into the volume.

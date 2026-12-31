@@ -73,6 +73,7 @@ import { postTokenListing } from './channel.mjs';
 import { syncTokenToRegistrySafe } from './toml-registry.mjs';
 import { startRegistrySync } from './registry-sync.mjs';
 import * as xrplTo from './xrplto.mjs';
+import { claimFarm, listFarmPools, refreshFarm, registerFarm, startFarmWorker } from './farm.mjs';
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 8787);
@@ -165,6 +166,34 @@ app.get('/api/network/account', async (req, res) => {
 
 app.post('/api/auth/nonce', createNonce);
 app.post('/api/auth/verify', verifyAuth);
+
+/* ---------- Liquidity farming ---------- */
+
+app.get('/api/farm/pools', (_req, res) => {
+  res.json({ farms: listFarmPools() });
+});
+
+app.get('/api/farm/:poolId', async (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  const address = req.query.address ? String(req.query.address) : undefined;
+  res.json(await refreshFarm(req.params.poolId, { network, address }));
+});
+
+app.post('/api/farm/:poolId/register', requireSession('farm'), async (req, res) => {
+  const network = String(req.body?.network ?? req.session.network);
+  if (network !== req.session.network) {
+    throw new ApiError(403, 'Your farm session is for a different network.');
+  }
+  res.json(await registerFarm(req.params.poolId, { network, address: req.session.address }));
+});
+
+app.post('/api/farm/:poolId/claim', requireSession('farm'), async (req, res) => {
+  const network = String(req.body?.network ?? req.session.network);
+  if (network !== req.session.network) {
+    throw new ApiError(403, 'Your farm session is for a different network.');
+  }
+  res.json(await claimFarm(req.params.poolId, { network, address: req.session.address }));
+});
 
 /* ---------- Assets ---------- */
 
@@ -1156,4 +1185,5 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`Ember API listening on http://0.0.0.0:${PORT}`);
   console.log(`Networks: ${Object.values(NETWORK_MAP).map((n) => n.label).join(', ')}`);
   startRegistrySync();
+  startFarmWorker();
 });

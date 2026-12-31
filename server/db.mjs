@@ -311,6 +311,49 @@ db.exec(`
     token_reserve TEXT NOT NULL DEFAULT '0'
   );
   CREATE INDEX IF NOT EXISTS idx_price_snapshots_token ON price_snapshots(network, issuer, ts);
+
+  CREATE TABLE IF NOT EXISTS farm_campaigns (
+    id TEXT PRIMARY KEY,
+    network TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    currency_code TEXT NOT NULL,
+    reward_currency TEXT NOT NULL,
+    reward_issuer TEXT NOT NULL,
+    reward_budget_micros TEXT NOT NULL,
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    last_sync_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS farm_accounts (
+    campaign_id TEXT NOT NULL,
+    network TEXT NOT NULL,
+    address TEXT NOT NULL,
+    lp_micros TEXT NOT NULL DEFAULT '0',
+    pending_micros TEXT NOT NULL DEFAULT '0',
+    claimed_micros TEXT NOT NULL DEFAULT '0',
+    registered_at INTEGER NOT NULL,
+    last_synced_at INTEGER NOT NULL,
+    PRIMARY KEY (campaign_id, address),
+    FOREIGN KEY (campaign_id) REFERENCES farm_campaigns(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS farm_claims (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    network TEXT NOT NULL,
+    address TEXT NOT NULL,
+    amount_micros TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    tx_hash TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_farm_claims_account ON farm_claims(campaign_id, address, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_farm_claims_status ON farm_claims(status, created_at);
 `);
 
 function ensureColumn(table, name, ddl) {
@@ -1273,4 +1316,194 @@ export function getLatestPriceSnapshotTs(network, issuer) {
 
 export function prunePriceSnapshots(beforeTs) {
   db.prepare('DELETE FROM price_snapshots WHERE ts < ?').run(beforeTs);
+}
+
+/* ---------- Farming rewards ---------- */
+
+function withImmediateTransaction(task) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = task();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* ignore rollback errors */
+    }
+    throw error;
+  }
+}
+
+export function getFarmCampaign(id) {
+  return db.prepare('SELECT * FROM farm_campaigns WHERE id = ?').get(id) ?? null;
+}
+
+export function insertFarmCampaign(row) {
+  db.prepare(
+    `INSERT INTO farm_campaigns (
+      id, network, issuer, currency_code, reward_currency, reward_issuer,
+      reward_budget_micros, starts_at, ends_at, last_sync_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    row.id,
+    row.network,
+    row.issuer,
+    row.currencyCode,
+    row.rewardCurrency,
+    row.rewardIssuer,
+    row.rewardBudgetMicros,
+    row.startsAt,
+    row.endsAt,
+    row.lastSyncAt,
+    row.createdAt,
+  );
+  return getFarmCampaign(row.id);
+}
+
+export function updateFarmCampaignLastSync(id, lastSyncAt) {
+  db.prepare('UPDATE farm_campaigns SET last_sync_at = ? WHERE id = ?').run(lastSyncAt, id);
+}
+
+export function listFarmAccounts(campaignId) {
+  return db
+    .prepare('SELECT * FROM farm_accounts WHERE campaign_id = ? ORDER BY registered_at ASC')
+    .all(campaignId);
+}
+
+export function getFarmAccount(campaignId, address) {
+  return (
+    db
+      .prepare('SELECT * FROM farm_accounts WHERE campaign_id = ? AND address = ?')
+      .get(campaignId, address) ?? null
+  );
+}
+
+export function insertFarmAccount(row) {
+  db.prepare(
+    `INSERT INTO farm_accounts (
+      campaign_id, network, address, lp_micros, pending_micros, claimed_micros,
+      registered_at, last_synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    row.campaignId,
+    row.network,
+    row.address,
+    row.lpMicros,
+    row.pendingMicros,
+    row.claimedMicros,
+    row.registeredAt,
+    row.lastSyncedAt,
+  );
+  return getFarmAccount(row.campaignId, row.address);
+}
+
+export function applyFarmSync({ campaignId, now, updates }) {
+  withImmediateTransaction(() => {
+    const update = db.prepare(
+      `UPDATE farm_accounts
+          SET lp_micros = ?, pending_micros = ?, last_synced_at = ?
+        WHERE campaign_id = ? AND address = ?`,
+    );
+    for (const item of updates) {
+      update.run(
+        String(item.lpMicros),
+        String(item.pendingMicros),
+        item.lastSyncedAt,
+        campaignId,
+        item.address,
+      );
+    }
+    db.prepare('UPDATE farm_campaigns SET last_sync_at = ? WHERE id = ?').run(now, campaignId);
+  });
+}
+
+export function getFarmClaim(id) {
+  return db.prepare('SELECT * FROM farm_claims WHERE id = ?').get(id) ?? null;
+}
+
+export function listFarmClaims(campaignId, address, limit = 8) {
+  return db
+    .prepare(
+      `SELECT * FROM farm_claims
+        WHERE campaign_id = ? AND address = ?
+        ORDER BY created_at DESC LIMIT ?`,
+    )
+    .all(campaignId, address, limit);
+}
+
+export function listPendingFarmClaims(campaignId, address) {
+  if (address) {
+    return db
+      .prepare(
+        `SELECT * FROM farm_claims
+          WHERE campaign_id = ? AND address = ? AND status = 'pending'
+          ORDER BY created_at ASC`,
+      )
+      .all(campaignId, address);
+  }
+  return db
+    .prepare(
+      `SELECT * FROM farm_claims
+        WHERE campaign_id = ? AND status = 'pending'
+        ORDER BY created_at ASC`,
+    )
+    .all(campaignId);
+}
+
+/** Take rewards out of an account's claimable balance before paying them. */
+export function reserveFarmClaim({ id, campaignId, network, address, amountMicros, createdAt }) {
+  return withImmediateTransaction(() => {
+    const account = getFarmAccount(campaignId, address);
+    if (!account) return { error: 'not_registered' };
+    const pending = BigInt(account.pending_micros);
+    const amount = BigInt(amountMicros);
+    if (pending < amount) return { error: 'insufficient', pendingMicros: pending.toString() };
+    db.prepare(
+      'UPDATE farm_accounts SET pending_micros = ? WHERE campaign_id = ? AND address = ?',
+    ).run(String(pending - amount), campaignId, address);
+    db.prepare(
+      `INSERT INTO farm_claims (
+        id, campaign_id, network, address, amount_micros, status, tx_hash, error, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)`,
+    ).run(id, campaignId, network, address, String(amount), createdAt, createdAt);
+    return { claim: getFarmClaim(id) };
+  });
+}
+
+/** Finish a reserved claim. A pending update only stores its transaction hash. */
+export function finishFarmClaim(id, { status, txHash, error, updatedAt }) {
+  if (!['pending', 'paid', 'failed'].includes(status)) {
+    throw new Error(`Unknown farm claim status: ${status}`);
+  }
+  return withImmediateTransaction(() => {
+    const claim = getFarmClaim(id);
+    if (!claim || claim.status !== 'pending') return claim;
+
+    if (status === 'paid' || status === 'failed') {
+      const account = getFarmAccount(claim.campaign_id, claim.address);
+      if (account) {
+        const amount = BigInt(claim.amount_micros);
+        if (status === 'paid') {
+          const claimed = BigInt(account.claimed_micros) + amount;
+          db.prepare(
+            'UPDATE farm_accounts SET claimed_micros = ? WHERE campaign_id = ? AND address = ?',
+          ).run(String(claimed), claim.campaign_id, claim.address);
+        } else {
+          const pending = BigInt(account.pending_micros) + amount;
+          db.prepare(
+            'UPDATE farm_accounts SET pending_micros = ? WHERE campaign_id = ? AND address = ?',
+          ).run(String(pending), claim.campaign_id, claim.address);
+        }
+      }
+    }
+
+    db.prepare(
+      `UPDATE farm_claims
+          SET status = ?, tx_hash = ?, error = ?, updated_at = ?
+        WHERE id = ?`,
+    ).run(status, txHash ?? claim.tx_hash ?? null, error ?? null, updatedAt, id);
+    return getFarmClaim(id);
+  });
 }

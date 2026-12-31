@@ -19,6 +19,7 @@ export function Footer() {
         <div className="footer-links">
           <Link to="/">Explore</Link>
           <Link to="/launch">Launch</Link>
+          <Link to="/farm">Farm</Link>
           <a href="https://xrpl.org/docs/concepts/tokens/decentralized-exchange/automated-market-makers" target="_blank" rel="noreferrer">
             XRPL AMM docs
           </a>

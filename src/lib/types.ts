@@ -219,6 +219,43 @@ export interface MarketResponse {
   tokens: MarketToken[];
 }
 
+export interface EarningsToken {
+  issuer: string;
+  ticker: string;
+  feeDrops: string;
+  feeXrp: string;
+  count: number;
+  botCount: number;
+  websiteCount: number;
+  lastAt: string;
+}
+
+export interface EarningsTrade {
+  id: string;
+  side: 'buy' | 'sell' | string;
+  issuer: string | null;
+  ticker: string;
+  feeDrops: string;
+  feeXrp: string;
+  tradeXrp: string;
+  traderAddress: string | null;
+  source: 'bot' | 'website';
+  txHash: string | null;
+  createdAt: string;
+}
+
+export interface EarningsResponse {
+  network: NetworkKey;
+  address: string;
+  totalFeeDrops: string;
+  totalFeeXrp: string;
+  tradeCount: number;
+  botCount: number;
+  websiteCount: number;
+  tokens: EarningsToken[];
+  trades: EarningsTrade[];
+}
+
 export interface PortfolioHolding {
   issuer: string;
   ticker: string;

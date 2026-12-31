@@ -1,0 +1,11 @@
+# Files the Railway CLI must not upload (railway up).
+node_modules
+dist
+server/data
+.env
+.env.*
+*.log
+*.pid
+shots
+media
+.git

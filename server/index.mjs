@@ -1,5 +1,8 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isValidClassicAddress } from 'xrpl';
 import QRCode from 'qrcode';
 import {
@@ -46,6 +49,7 @@ import {
   presaleStats,
   insertDevEarning,
   getDevEarningByTxHash,
+  listDevEarningsByOwner,
 } from './db.mjs';
 import {
   createPresaleDraft,
@@ -268,6 +272,73 @@ app.get('/api/portfolio', async (req, res) => {
 });
 
 /* ---------- Website trade earnings ---------- */
+
+// The trade fee totals for a token owner, from bot and website trades.
+app.get('/api/earnings', (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  const address = String(req.query.address ?? '');
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (!isAddress(address)) throw new ApiError(400, 'Enter a valid XRPL address.');
+  const rows = listDevEarningsByOwner(address, network);
+  let totalFeeDrops = 0n;
+  let botCount = 0;
+  let websiteCount = 0;
+  const byToken = new Map();
+  const trades = [];
+  for (const row of rows) {
+    const feeDrops = BigInt(row.fee_drops || '0');
+    const isBot = Boolean(row.trader_telegram_user_id);
+    totalFeeDrops += feeDrops;
+    if (isBot) botCount += 1;
+    else websiteCount += 1;
+    const key = row.issuer ?? row.ticker ?? 'unknown';
+    const entry = byToken.get(key) ?? {
+      issuer: row.issuer,
+      ticker: row.ticker ?? '',
+      feeDrops: 0n,
+      count: 0,
+      botCount: 0,
+      websiteCount: 0,
+      lastAt: row.created_at,
+    };
+    entry.feeDrops += feeDrops;
+    entry.count += 1;
+    if (isBot) entry.botCount += 1;
+    else entry.websiteCount += 1;
+    byToken.set(key, entry);
+    trades.push({
+      id: row.id,
+      side: row.side,
+      issuer: row.issuer,
+      ticker: row.ticker ?? '',
+      feeDrops: feeDrops.toString(),
+      feeXrp: dropsToXrpString(feeDrops),
+      tradeXrp: dropsToXrpString(row.trade_xrp_drops || '0'),
+      traderAddress: row.trader_address ?? null,
+      source: isBot ? 'bot' : 'website',
+      txHash: row.tx_hash ?? null,
+      createdAt: row.created_at,
+    });
+  }
+  const tokens = [...byToken.values()]
+    .sort((a, b) => (b.feeDrops > a.feeDrops ? 1 : b.feeDrops < a.feeDrops ? -1 : 0))
+    .map((entry) => ({
+      ...entry,
+      feeDrops: entry.feeDrops.toString(),
+      feeXrp: dropsToXrpString(entry.feeDrops),
+    }));
+  res.json({
+    network,
+    address,
+    totalFeeDrops: totalFeeDrops.toString(),
+    totalFeeXrp: dropsToXrpString(totalFeeDrops),
+    tradeCount: rows.length,
+    botCount,
+    websiteCount,
+    tokens,
+    trades,
+  });
+});
 
 // A website trade pays the developer fee straight to the token owner. The
 // browser sends the two transaction hashes so the owner sees the fee in Earnings.
@@ -854,6 +925,38 @@ app.get('/api/fund/:id/qr.svg', async (req, res) => {
 });
 
 app.use('/api', (_req, _res, next) => next(new ApiError(404, 'API route not found.')));
+
+/* ---------- Built website (served from the same address as /api) ---------- */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.resolve(process.env.EMBER_WEB_DIR ?? path.join(here, '..', 'dist'));
+const WEB_INDEX = path.join(WEB_DIR, 'index.html');
+const HAS_WEB = fs.existsSync(WEB_INDEX);
+const ASSETS_DIR = path.join(WEB_DIR, 'assets') + path.sep;
+
+if (HAS_WEB) {
+  app.use(
+    express.static(WEB_DIR, {
+      index: false,
+      setHeaders(res, filePath) {
+        // Vite puts a content hash in each asset file name, so these can be cached for a long time.
+        if (filePath.startsWith(ASSETS_DIR)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }),
+  );
+}
+
+// Page routes such as /trade and /earnings are handled by React Router in the browser.
+app.use((req, res, next) => {
+  if (!HAS_WEB) return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const wantsPage = String(req.headers.accept ?? '').includes('text/html') || path.extname(req.path) === '';
+  if (!wantsPage) return next();
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(WEB_INDEX);
+});
 
 app.use((error, _req, res, _next) => {
   if (error?.type === 'entity.too.large') {

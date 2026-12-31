@@ -1,0 +1,11 @@
+# Railway build for the website and API (one service).
+# The Vite build needs devDependencies, so install them too.
+
+[phases.install]
+cmds = ["npm ci --include=dev"]
+
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npm run start:api"

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --watch server/index.mjs",
     "dev:api": "node --watch server/index.mjs",
-    "build": "node --check server/bot.mjs && node --check server/index.mjs",
+    "build": "node --check server/bot.mjs && node --check server/index.mjs && vite build",
+    "build:web": "vite build",
     "start": "node server/bot.mjs",
     "start:api": "node server/index.mjs",
     "bot": "node server/bot.mjs",

@@ -68,6 +68,9 @@ export function Header() {
               <NavLink to="/presales" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
                 Presales
               </NavLink>
+              <NavLink to="/earnings" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                Earnings
+              </NavLink>
               <NavLink to="/escrow" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
                 Escrow
               </NavLink>
@@ -163,6 +166,9 @@ export function Header() {
               </NavLink>
               <NavLink to="/presales" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
                 Presales
+              </NavLink>
+              <NavLink to="/earnings" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
+                Token owner earnings
               </NavLink>
               <NavLink to="/escrow" className="mobile-nav-link" onClick={() => setMobileOpen(false)}>
                 Escrow tokens

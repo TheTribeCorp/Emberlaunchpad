@@ -4340,3 +4340,167 @@
     animation: none;
   }
 }
+
+/* ---------- Token owner earnings ---------- */
+
+.earn-hero .trade-hero-actions {
+  margin-top: 22px;
+}
+
+.earn-section {
+  padding-top: 34px;
+}
+
+.earn-summary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.earn-subhead {
+  margin: 26px 0 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.earn-tokens,
+.earn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.earn-token-row,
+.earn-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(245, 236, 221, 0.035);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.earn-row {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.earn-token-row:hover {
+  border-color: rgba(255, 138, 61, 0.45);
+  background: rgba(255, 90, 31, 0.07);
+  transform: translateY(-1px);
+}
+
+.earn-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.earn-row-main strong {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.earn-row-main span,
+.earn-row-fee span {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.earn-row-fee {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+
+.earn-row-fee strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lime, #b6f04a);
+  white-space: nowrap;
+}
+
+.earn-row-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  color: var(--text-soft);
+  background: rgba(9, 8, 7, 0.4);
+}
+
+.earn-row-link:hover {
+  color: var(--ember-bright);
+  border-color: rgba(255, 138, 61, 0.45);
+}
+
+.earn-side {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.earn-side-buy {
+  color: #b6f04a;
+  background: rgba(155, 227, 74, 0.12);
+  border: 1px solid rgba(155, 227, 74, 0.3);
+}
+
+.earn-side-sell {
+  color: #ff8a80;
+  background: rgba(240, 101, 90, 0.12);
+  border: 1px solid rgba(240, 101, 90, 0.3);
+}
+
+.earn-empty {
+  margin-top: 18px;
+}
+
+@media (max-width: 960px) {
+  .earn-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .earn-token-row,
+  .earn-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .earn-row .earn-side {
+    display: none;
+  }
+
+  .earn-row .earn-row-link {
+    grid-column: 2;
+  }
+}

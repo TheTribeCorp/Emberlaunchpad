@@ -95,6 +95,19 @@ When the bot starts, it sends all stored tokens to the Worker. Each new launch a
 
 The database defaults to `/data/ember.sqlite` when `/data` exists. Keep `EMBER_SECRET_KEY` safe and never change it after wallets exist.
 
+## Free website and API host: Railway
+
+Railway Free hosts the website and the API as one service. The API server serves the built website files too, so `/api` works on the same address. The repo has `railway.json`, `nixpacks.toml` and `.nvmrc`, so Railway can start it with no start command typed by hand.
+
+1. Make an account at https://railway.com and choose **New Project → Deploy from GitHub repo**.
+2. Pick `TheTribeCorp/Emberlaunchpad`. Railway runs `npm ci --include=dev`, `npm run build` (checks and `vite build`) and `npm run start:api`.
+3. Open the service → **Settings → Networking → Generate Domain**. You get an address like `emberlaunchpad-production.up.railway.app`.
+4. Add a volume so the SQLite data survives restarts: **Settings → Volumes → Add Volume**, mount path `/data`. The server uses `/data/ember.sqlite` automatically when `/data` exists. To set it yourself, add the variable `EMBER_DB_PATH` = `/data/ember.sqlite`.
+5. Set the variable `EMBER_BOT_NETWORK` = `mainnet` or `testnet` (default is `testnet`).
+6. Health check path is `/api/health`. Railway sets `PORT`; the server listens on it.
+
+The volume starts empty. Tokens, earnings and presales show on the website only after the bot writes them to the same database. To share data with the bot, run the bot on the same volume or copy the SQLite file into `/data`.
+
 ## Move data from another machine (optional)
 
 Stop the bot, then copy the SQLite file into the volume.

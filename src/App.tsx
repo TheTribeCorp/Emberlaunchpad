@@ -9,6 +9,7 @@ import { HomePage } from './pages/HomePage';
 
 const LaunchPage = lazy(() => import('./pages/LaunchPage'));
 const TradePage = lazy(() => import('./pages/TradePage'));
+const EarningsPage = lazy(() => import('./pages/EarningsPage'));
 const TokenPage = lazy(() => import('./pages/TokenPage'));
 const EditPage = lazy(() => import('./pages/EditPage'));
 const FundPage = lazy(() => import('./pages/FundPage'));
@@ -76,6 +77,7 @@ export default function App() {
                   <Route path="/" element={<HomePage />} />
                   <Route path="/launch" element={<LaunchPage />} />
                   <Route path="/trade" element={<TradePage />} />
+                  <Route path="/earnings" element={<EarningsPage />} />
                   <Route path="/presale" element={<PresaleCreatePage />} />
                   <Route path="/presales" element={<PresalesPage />} />
                   <Route path="/token/:network/:issuer" element={<TokenPage />} />

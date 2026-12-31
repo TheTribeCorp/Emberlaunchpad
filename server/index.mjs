@@ -933,14 +933,23 @@ function xrplToFailure(error) {
   return new ApiError(502, 'Could not read market data from xrpl.to. Try again.');
 }
 
-/* Ember mainnet launches always show at the top of the market lists, even when
-   xrpl.to does not include them in that list. */
-async function addEmberLaunches(list) {
+/* The first Ember launch, $EMBER. It is pinned first in every mainnet list. */
+const PINNED_EMBER_ISSUER = 'r3hgE8Uu6T45FZgonYGZePWn5vZNaVBahF';
+
+/* New launches: every Ember launch shows at the top, even when xrpl.to does not
+   include it in that list. Hot, Trending and All: only $EMBER is pinned first;
+   other Ember launches keep the xrpl.to order. */
+async function addEmberLaunches(list, category) {
   const launched = listTokens('mainnet');
   if (launched.length === 0) return list;
   const emberByMd5 = new Map();
   for (const token of launched) {
     emberByMd5.set(xrplTo.tokenMd5(token.issuer, token.currencyCode), token);
+  }
+  const pinAll = category === 'new';
+  const pinned = new Map();
+  for (const [md5, token] of emberByMd5) {
+    if (pinAll || token.issuer === PINNED_EMBER_ISSUER) pinned.set(md5, token);
   }
   const mark = (entry) =>
     entry.tags.includes('Ember launch')
@@ -949,13 +958,13 @@ async function addEmberLaunches(list) {
   const emberEntries = [];
   const seen = new Set();
   for (const entry of list.tokens) {
-    if (emberByMd5.has(entry.md5)) {
+    if (pinned.has(entry.md5)) {
       seen.add(entry.md5);
       emberEntries.push(mark(entry));
     }
   }
   let added = 0;
-  for (const [md5, token] of emberByMd5) {
+  for (const [md5, token] of pinned) {
     if (seen.has(md5)) continue;
     seen.add(md5);
     let entry;
@@ -989,7 +998,7 @@ async function addEmberLaunches(list) {
     emberEntries.push(entry);
     added += 1;
   }
-  const rest = list.tokens.filter((entry) => !emberByMd5.has(entry.md5));
+  const rest = list.tokens.filter((entry) => !pinned.has(entry.md5));
   return {
     ...list,
     total: (list.total ?? list.tokens.length) + added,
@@ -1002,7 +1011,7 @@ app.get('/api/xrplto/tokens', async (req, res) => {
   if (!xrplTo.CATEGORIES.has(category)) throw new ApiError(400, 'Unknown category.');
   try {
     const list = await xrplTo.listTokens(category, Number(req.query.limit ?? 48));
-    res.json(await addEmberLaunches(list));
+    res.json(await addEmberLaunches(list, category));
   } catch (error) {
     throw xrplToFailure(error);
   }

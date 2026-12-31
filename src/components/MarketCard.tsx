@@ -29,7 +29,7 @@ export function MarketChange({ change }: { change: number | null }) {
 export function MarketCard({ token, linkTo }: { token: XrplToken; linkTo?: string }) {
   const to = linkTo ?? tokenPath(token);
   return (
-    <Link to={to} className="market-card" aria-label={`View ${token.name} ($${token.ticker})`}>
+    <Link to={to}       className="market-card reveal" aria-label={`View ${token.name} ($${token.ticker})`}>
       <div className="market-card-top">
         <TokenMark
           name={token.name}

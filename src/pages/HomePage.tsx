@@ -22,6 +22,7 @@ import { LAUNCH_FEE_PERCENT, TIERS, formatCompact, formatXrp } from '../lib/toke
 import type { Token, XrplCategory, XrplToken } from '../lib/types';
 import { TokenCard } from '../components/TokenCard';
 import { MarketCard, tokenPath } from '../components/MarketCard';
+import { XrplAttribution } from '../components/XrplAttribution';
 
 const MARKET_CATEGORIES: Array<{ id: XrplCategory; label: string }> = [
   { id: 'hot', label: 'Hot' },
@@ -359,7 +360,7 @@ export function HomePage() {
             {TIERS.map((tier, index) => (
               <article
                 key={tier.id}
-                className={`tier-card ${tier.id === 'inferno' ? 'tier-featured' : ''}`}
+                className={`tier-card reveal ${tier.id === 'inferno' ? 'tier-featured' : ''}`}
               >
                 <div className="tier-top">
                   <span className="tier-index">0{index + 1}</span>
@@ -430,7 +431,7 @@ export function HomePage() {
           </div>
 
           <div className="feature-list">
-            <article className="feature">
+            <article className="feature reveal">
               <span className="feature-icon">
                 <LockKeyhole size={20} aria-hidden="true" />
               </span>
@@ -443,7 +444,7 @@ export function HomePage() {
                 </p>
               </div>
             </article>
-            <article className="feature">
+            <article className="feature reveal">
               <span className="feature-icon">
                 <Flame size={20} aria-hidden="true" />
               </span>
@@ -455,7 +456,7 @@ export function HomePage() {
                 </p>
               </div>
             </article>
-            <article className="feature">
+            <article className="feature reveal">
               <span className="feature-icon">
                 <KeyRound size={20} aria-hidden="true" />
               </span>
@@ -468,7 +469,7 @@ export function HomePage() {
                 </p>
               </div>
             </article>
-            <article className="feature">
+            <article className="feature reveal">
               <span className="feature-icon">
                 <PencilLine size={20} aria-hidden="true" />
               </span>
@@ -592,12 +593,7 @@ export function HomePage() {
                     Showing {filteredMarket.length} of {marketTokens.length} tokens on {netInfo.label}
                     {marketTotal > marketTokens.length ? ` · ${formatCompact(marketTotal)} tokens listed` : ''}.
                   </p>
-                  <p className="xrpl-attribution">
-                    Market data by{' '}
-                    <a href="https://xrpl.to" target="_blank" rel="noreferrer">
-                      xrpl.to
-                    </a>
-                  </p>
+                  <XrplAttribution />
                 </>
               )}
             </>

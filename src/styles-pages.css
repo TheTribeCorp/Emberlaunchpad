@@ -3981,13 +3981,30 @@
 
 .xrpl-attribution {
   margin: 14px 0 0;
-  color: var(--dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(245, 236, 221, 0.04);
+  color: var(--muted);
   font-size: 11.5px;
   text-align: right;
+  width: fit-content;
+  margin-left: auto;
 }
 
 .xrpl-attribution a {
   color: var(--ember-bright);
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.xrpl-attribution a:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }

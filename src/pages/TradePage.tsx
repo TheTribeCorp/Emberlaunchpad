@@ -24,6 +24,7 @@ import type {
 } from '../lib/types';
 import { Sparkline } from '../components/Chart';
 import { MarketCard, tokenPath } from '../components/MarketCard';
+import { XrplAttribution } from '../components/XrplAttribution';
 import { TokenMark } from '../components/TokenMark';
 import { WalletModal } from '../components/WalletModal';
 
@@ -506,12 +507,7 @@ export function TradePage() {
                   Showing {visibleMarket.length} of {xrplTokens.length} tokens on {netInfo.label}
                   {xrplTotal > xrplTokens.length ? ` · ${formatCompact(xrplTotal)} tokens listed` : ''}.
                 </p>
-                <p className="xrpl-attribution">
-                  Market data by{' '}
-                  <a href="https://xrpl.to" target="_blank" rel="noreferrer">
-                    xrpl.to
-                  </a>
-                </p>
+                <XrplAttribution />
               </>
             )
           ) : tradable.length === 0 ? (

@@ -18,6 +18,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { TokenMark } from '../components/TokenMark';
+import { XrplAttribution } from '../components/XrplAttribution';
 import { CandleChart, PriceChart } from '../components/Chart';
 import { TradePanel } from '../components/TradePanel';
 import { useToast } from '../components/Toast';
@@ -457,7 +458,8 @@ export function TokenPage() {
         </section>
 
         {external ? (
-          <section className="token-stats" aria-label="Token metrics">
+          <>
+            <section className="token-stats" aria-label="Token metrics">
             <div className="token-stat">
               <span className="stat-label">Market cap</span>
               <strong>{xrplToken?.marketcap != null ? `${formatXrp(xrplToken.marketcap)} XRP` : '—'}</strong>
@@ -485,6 +487,8 @@ export function TokenPage() {
               <span className="stat-note">accounts</span>
             </div>
           </section>
+            <XrplAttribution />
+          </>
         ) : (
         <section className="token-stats" aria-label="Token metrics">
           <div className="token-stat">
@@ -612,12 +616,7 @@ export function TokenPage() {
                         Candles come from xrpl.to ({chartRange}). Your trade uses the live pool at the
                         moment you sign it.
                       </p>
-                      <p className="xrpl-attribution">
-                        Chart and market data by{' '}
-                        <a href="https://xrpl.to" target="_blank" rel="noreferrer">
-                          xrpl.to
-                        </a>
-                      </p>
+                      <XrplAttribution />
                     </>
                   ) : (
                     <>
@@ -665,12 +664,7 @@ export function TokenPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="xrpl-attribution">
-                  Trade history by{' '}
-                  <a href="https://xrpl.to" target="_blank" rel="noreferrer">
-                    xrpl.to
-                  </a>
-                </p>
+                <XrplAttribution />
               </section>
             )}
 

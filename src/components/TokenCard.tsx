@@ -17,7 +17,7 @@ export function TokenCard({ token }: { token: Token }) {
   return (
     <Link
       to={`/token/${token.network}/${token.issuer}`}
-      className="token-card"
+      className="token-card reveal"
       aria-label={`View ${token.name} (${token.ticker})`}
     >
       <div className="token-card-top">

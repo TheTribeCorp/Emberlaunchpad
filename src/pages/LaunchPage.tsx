@@ -616,7 +616,7 @@ export function LaunchPage() {
             </div>
             <Link to="/presale" className="mode-card">
               <span className="mode-card-kicker">Option 2</span>
-              <strong>Presale (resale)</strong>
+              <strong>Presale</strong>
               <span>
                 Raise XRP from contributors into escrow. Goes live 1 hour after the presale ends.
               </span>

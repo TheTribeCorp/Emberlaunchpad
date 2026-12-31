@@ -183,7 +183,7 @@ function xrpText(drops) {
 }
 
 /**
- * Post a presale (resale) alert to the Ember group.
+ * Post a presale alert to the Ember group.
  * kind: 'live' | 'milestone' | 'launched' | 'refunded'
  */
 export async function postPresaleAlert(presale, kind, extra = {}) {

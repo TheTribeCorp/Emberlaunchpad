@@ -3088,7 +3088,7 @@
   }
 }
 
-/* ---------- Presale (resale) launch ---------- */
+/* ---------- Presale launch ---------- */
 
 .launch-mode-picker {
   display: grid;
@@ -3823,6 +3823,29 @@
   border-bottom: 1px dashed var(--line);
 }
 
+.market-card-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.market-card-stats span {
+  display: block;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.market-card-stats strong {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .market-card-foot {
   display: flex;
   justify-content: space-between;
@@ -3946,6 +3969,104 @@
   color: var(--dim);
   font-family: var(--font-mono);
   font-size: 10.5px;
+}
+
+.candle-chart svg {
+  height: 190px;
+}
+
+.candle-chart .price-chart-axis {
+  color: var(--dim);
+}
+
+.xrpl-attribution {
+  margin: 14px 0 0;
+  color: var(--dim);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.xrpl-attribution a {
+  color: var(--ember-bright);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.chart-controls .chip-row {
+  margin-top: 0;
+}
+
+.trades-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trades-list li {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(9, 8, 7, 0.35);
+  font-size: 12px;
+}
+
+.trades-side {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.trades-side.buy {
+  color: #d7f9a2;
+}
+
+.trades-side.sell {
+  color: #ffb3ad;
+}
+
+.trades-main {
+  min-width: 0;
+}
+
+.trades-main strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trades-main span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+}
+
+.trades-time {
+  color: var(--dim);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
 }
 
 .price-chart-empty {

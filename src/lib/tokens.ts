@@ -2,7 +2,7 @@ import feesJson from '../../shared/fees.json';
 import type { NetworkKey } from './types';
 
 export const LAUNCH_FEE_PERCENT = feesJson.launchFeePercent;
-/* Presale (resale) launch */
+/* Presale launch */
 export const PRESALE_FEE_XRP = feesJson.presaleFeeXrp;
 export const PRESALE_MAX_DEV_PERCENT = feesJson.presaleMaxDevPercent;
 export const PRESALE_LOCK_DAYS: number[] = feesJson.presaleDevLockDays;

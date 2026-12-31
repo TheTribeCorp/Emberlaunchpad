@@ -16,7 +16,7 @@ export const LAUNCH_FEE_PERCENT = Number(FEES.launchFeePercent);
 export const DEV_TRADE_FEE_PERCENT = Number(FEES.devTradeFeePercent ?? 0.5);
 export const MAX_TRADING_FEE_PERCENT = Number(FEES.maxTradingFeePercent ?? 1);
 
-/* ---------- Presale (resale) launch ---------- */
+/* ---------- Presale launch ---------- */
 
 /** Flat XRP service fee to make a presale live. */
 export const PRESALE_FEE_DROPS = BigInt(Math.round(Number(FEES.presaleFeeXrp ?? 2) * 1_000_000));

@@ -643,7 +643,7 @@ async function sendHelp(chatId, userId, network) {
     '<b>Dev tokens:</b> at launch, choose Claim, Escrow, or Claim later. Claim sends the dev tokens to your wallet at launch. ' +
     'Escrow locks the dev tokens until a release time; the tokens then go to your wallet. ' +
     'Claim later locks the dev tokens on-chain with a secret key. They do not show in holder lists until you claim them. Open My tokens to claim them to your wallet at any time.\n\n' +
-    '<b>Presale (resale) launch:</b> send /launch and choose Presale. You pay a 2 XRP service fee to make the presale live. ' +
+    '<b>Presale launch:</b> send /launch and choose Presale. You pay a 2 XRP service fee to make the presale live. ' +
     'Contributors send XRP from the bot with /presales. The XRP sits in a presale escrow nobody controls. ' +
     'If the soft cap is not met, every contribution goes back to its wallet. ' +
     'If the soft cap is met, the token goes live 1 hour after the presale ends: the raised XRP opens the AMM pool, ' +
@@ -1346,9 +1346,9 @@ async function startLaunch(chatId, userId, network) {
     `<b>New launch on ${NETWORK_MAP[network].label}</b>\n\n` +
       'Choose how you want to launch:\n\n' +
       '<b>Instant launch:</b> you add the XRP liquidity. The token and pool go live at once.\n' +
-      `<b>Presale (resale):</b> raise XRP from contributors into escrow nobody controls. The token goes live 1 hour after the presale ends. Service fee: <b>${fmtDrops(PRESALE_FEE_DROPS)} XRP</b>.`,
+      `<b>Presale:</b> raise XRP from contributors into escrow nobody controls. The token goes live 1 hour after the presale ends. Service fee: <b>${fmtDrops(PRESALE_FEE_DROPS)} XRP</b>.`,
     [
-      [btn('Instant launch', 'launch:mode:instant'), btn('Presale (resale)', 'launch:mode:presale')],
+      [btn('Instant launch', 'launch:mode:instant'), btn('Presale', 'launch:mode:presale')],
       cancelRow(),
     ],
   );
@@ -1895,8 +1895,8 @@ async function handleLaunchText(chatId, userId, session, text) {
       await applyPresaleLock(chatId, userId, session, text);
       return;
     case 'mode':
-      await sendMessage(chatId, 'Choose Instant launch or Presale (resale) with the buttons above, or send /cancel.', [
-        [btn('Instant launch', 'launch:mode:instant'), btn('Presale (resale)', 'launch:mode:presale')],
+      await sendMessage(chatId, 'Choose Instant launch or Presale with the buttons above, or send /cancel.', [
+        [btn('Instant launch', 'launch:mode:instant'), btn('Presale', 'launch:mode:presale')],
         cancelRow(),
       ]);
       return;
@@ -2312,7 +2312,7 @@ async function showPresales(chatId, userId, network) {
   ];
   const keyboard = [];
   if (!presales.length) {
-    lines.push('No presales yet. Start one with /launch → Presale (resale).');
+    lines.push('No presales yet. Start one with /launch → Presale.');
   }
   for (const p of presales) {
     lines.push(

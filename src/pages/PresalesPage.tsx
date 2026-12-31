@@ -83,7 +83,7 @@ export function PresalesPage() {
       <section className="page-hero page-hero-compact">
         <div className="page-hero-glow" aria-hidden="true" />
         <div className="container">
-          <span className="kicker">Presales · resale launches</span>
+          <span className="kicker">Presales · raise XRP before launch</span>
           <h1>
             Raise XRP from your <em>community.</em>
           </h1>

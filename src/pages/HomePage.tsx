@@ -19,8 +19,16 @@ import { apiGet } from '../lib/api';
 import { getNetwork } from '../lib/networks';
 import { useWallet } from '../lib/wallet';
 import { LAUNCH_FEE_PERCENT, TIERS, formatCompact, formatXrp } from '../lib/tokens';
-import type { Token } from '../lib/types';
+import type { Token, XrplCategory, XrplToken } from '../lib/types';
 import { TokenCard } from '../components/TokenCard';
+import { MarketCard, tokenPath } from '../components/MarketCard';
+
+const MARKET_CATEGORIES: Array<{ id: XrplCategory; label: string }> = [
+  { id: 'hot', label: 'Hot' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'new', label: 'New launches' },
+  { id: 'all', label: 'All' },
+];
 import { TokenMark } from '../components/TokenMark';
 import { EmberMark } from '../components/Logo';
 
@@ -32,6 +40,52 @@ export function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [query, setQuery] = useState('');
+  const isMarket = network === 'mainnet';
+  const [category, setCategory] = useState<XrplCategory>('hot');
+  const [marketTokens, setMarketTokens] = useState<XrplToken[]>([]);
+  const [marketTotal, setMarketTotal] = useState(0);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketError, setMarketError] = useState<string | null>(null);
+
+  /* Mainnet market list from xrpl.to: hot, trending, new launches and all. */
+  useEffect(() => {
+    if (!isMarket) return undefined;
+    let cancelled = false;
+    setMarketLoading(true);
+    setMarketError(null);
+    void (async () => {
+      try {
+        const result = await apiGet<{ tokens: XrplToken[]; total: number }>(
+          `/api/xrplto/tokens?category=${category}&limit=48`,
+        );
+        if (!cancelled) {
+          setMarketTokens(result.tokens);
+          setMarketTotal(result.total ?? result.tokens.length);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setMarketTokens([]);
+          setMarketError(err instanceof Error ? err.message : 'Could not load market data.');
+        }
+      } finally {
+        if (!cancelled) setMarketLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMarket, category, reloadTick]);
+
+  const filteredMarket = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return marketTokens;
+    return marketTokens.filter((token) =>
+      [token.name, token.ticker, token.issuer, ...(token.tags ?? [])]
+        .join(' ')
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [marketTokens, query]);
 
   useEffect(() => {
     let cancelled = false;
@@ -434,13 +488,21 @@ export function HomePage() {
         <div className="container">
           <div className="section-head section-head-launches">
             <div>
-              <span className="kicker">Explore</span>
+              <span className="kicker">{isMarket ? 'Market · XRPL DEX' : 'Explore'}</span>
               <h2>
-                Fresh on <em>{netInfo.label}.</em>
+                {isMarket ? (
+                  <>
+                    Live on <em>{netInfo.label}.</em>
+                  </>
+                ) : (
+                  <>
+                    Fresh on <em>{netInfo.label}.</em>
+                  </>
+                )}
               </h2>
             </div>
             <div className="launches-tools">
-              {tokens.length > 0 && !loading && (
+              {(isMarket ? marketTokens.length > 0 && !marketLoading : tokens.length > 0 && !loading) && (
                 <label className="search-field">
                   <Search size={16} aria-hidden="true" />
                   <input
@@ -464,7 +526,82 @@ export function HomePage() {
             </div>
           </div>
 
-          {loading ? (
+          {isMarket ? (
+            <>
+              <div className="chip-row" role="tablist" aria-label="Market category">
+                {MARKET_CATEGORIES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={category === item.id}
+                    className={`chip ${category === item.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setCategory(item.id);
+                      setQuery('');
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {marketLoading ? (
+                <div className="market-grid" aria-label="Loading market">
+                  {[0, 1, 2, 3].map((item) => (
+                    <div className="token-card token-skeleton" key={item} aria-hidden="true">
+                      <span className="skeleton skeleton-mark" />
+                      <span className="skeleton skeleton-title" />
+                      <span className="skeleton skeleton-line" />
+                      <span className="skeleton skeleton-line short" />
+                      <span className="skeleton skeleton-block" />
+                    </div>
+                  ))}
+                </div>
+              ) : marketError ? (
+                <div className="empty-state">
+                  <span className="empty-icon">
+                    <RefreshCw size={26} aria-hidden="true" />
+                  </span>
+                  <h3>Could not load the market.</h3>
+                  <p>{marketError}</p>
+                  <button type="button" className="btn btn-secondary" onClick={() => setReloadTick((n) => n + 1)}>
+                    <RefreshCw size={15} aria-hidden="true" />
+                    Try again
+                  </button>
+                </div>
+              ) : filteredMarket.length === 0 ? (
+                <div className="empty-state">
+                  <span className="empty-icon">
+                    <Search size={24} aria-hidden="true" />
+                  </span>
+                  <h3>{query ? <>No tokens match “{query}”.</> : 'No tokens in this list yet.'}</h3>
+                  {query && (
+                    <button type="button" className="btn btn-secondary" onClick={() => setQuery('')}>
+                      Clear search
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="market-grid">
+                    {filteredMarket.map((token) => (
+                      <MarketCard key={token.md5} token={token} linkTo={`${tokenPath(token)}#trade`} />
+                    ))}
+                  </div>
+                  <p className="launches-count">
+                    Showing {filteredMarket.length} of {marketTokens.length} tokens on {netInfo.label}
+                    {marketTotal > marketTokens.length ? ` · ${formatCompact(marketTotal)} tokens listed` : ''}.
+                  </p>
+                  <p className="xrpl-attribution">
+                    Market data by{' '}
+                    <a href="https://xrpl.to" target="_blank" rel="noreferrer">
+                      xrpl.to
+                    </a>
+                  </p>
+                </>
+              )}
+            </>
+          ) : loading ? (
             <div className="token-grid" aria-label="Loading launches">
               {[0, 1, 2].map((item) => (
                 <div className="token-card token-skeleton" key={item} aria-hidden="true">

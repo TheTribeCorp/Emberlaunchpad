@@ -922,7 +922,7 @@ export function updateDevClaim(id, fields, updatedAt) {
   return getDevClaim(id);
 }
 
-/* ---------- Presales (resale launches) ---------- */
+/* ---------- Presales ---------- */
 
 const PRESALE_COLUMNS = [
   'owner',

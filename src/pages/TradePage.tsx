@@ -14,9 +14,16 @@ import {
 import { apiGet } from '../lib/api';
 import { getNetwork } from '../lib/networks';
 import { useWallet } from '../lib/wallet';
-import { formatPrice, formatXrp, shortAddress } from '../lib/tokens';
-import type { MarketResponse, MarketToken, PortfolioResponse } from '../lib/types';
+import { formatCompact, formatPrice, formatXrp, shortAddress } from '../lib/tokens';
+import type {
+  MarketResponse,
+  MarketToken,
+  PortfolioResponse,
+  XrplCategory,
+  XrplToken,
+} from '../lib/types';
 import { Sparkline } from '../components/Chart';
+import { MarketCard, tokenPath } from '../components/MarketCard';
 import { TokenMark } from '../components/TokenMark';
 import { WalletModal } from '../components/WalletModal';
 
@@ -29,7 +36,15 @@ const SORTS: Array<{ id: SortKey; label: string }> = [
   { id: 'az', label: 'A–Z' },
 ];
 
+const MARKET_SORTS: Array<{ id: XrplCategory; label: string }> = [
+  { id: 'hot', label: 'Hot' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'new', label: 'New launches' },
+  { id: 'all', label: 'All' },
+];
+
 const POLL_MS = 15_000;
+const MARKET_POLL_MS = 60_000;
 
 function changeText(change: number | null): string {
   if (change === null || !Number.isFinite(change)) return 'New pool';
@@ -47,22 +62,56 @@ function tokenAmount(value: string): string {
 export function TradePage() {
   const { network, connection } = useWallet();
   const netInfo = getNetwork(network);
+  const isMarket = network === 'mainnet';
+
   const [market, setMarket] = useState<MarketResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('hot');
+  const [category, setCategory] = useState<XrplCategory>('hot');
+  const [xrplTokens, setXrplTokens] = useState<XrplToken[]>([]);
+  const [xrplTotal, setXrplTotal] = useState(0);
   const [manualTick, setManualTick] = useState(0);
   const [portfolio, setPortfolio] = useState<PortfolioResponse | null>(null);
   const [walletOpen, setWalletOpen] = useState(false);
 
-  /* Live market, refreshed every 15 seconds. */
+  /* Mainnet: market list from xrpl.to. Testnet/devnet: live Ember pools. */
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setQuery('');
+
+    if (isMarket) {
+      const loadMarketList = async () => {
+        try {
+          const result = await apiGet<{ tokens: XrplToken[]; total: number }>(
+            `/api/xrplto/tokens?category=${category}&limit=48`,
+          );
+          if (!cancelled) {
+            setXrplTokens(result.tokens);
+            setXrplTotal(result.total ?? result.tokens.length);
+            setError(null);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setXrplTokens([]);
+            setError(err instanceof Error ? err.message : 'Could not load the market.');
+          }
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+      };
+      void loadMarketList();
+      const timer = window.setInterval(() => void loadMarketList(), MARKET_POLL_MS);
+      return () => {
+        cancelled = true;
+        window.clearInterval(timer);
+      };
+    }
+
     setMarket(null);
-    setPortfolio(null);
     const fetchMarket = async () => {
       try {
         const result = await apiGet<MarketResponse>(`/api/market?network=${network}`);
@@ -84,7 +133,7 @@ export function TradePage() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [network, manualTick]);
+  }, [network, isMarket, category, manualTick]);
 
   const connectedHere = connection && connection.network === network ? connection : null;
 
@@ -134,23 +183,57 @@ export function TradePage() {
     return list;
   }, [tradable, query, sort]);
 
+  const visibleMarket = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return xrplTokens;
+    return xrplTokens.filter((item) =>
+      [item.name, item.ticker, item.issuer, ...(item.tags ?? [])].join(' ').toLowerCase().includes(q),
+    );
+  }, [xrplTokens, query]);
+
   const totalLiquidity = useMemo(
     () => tradable.reduce((sum, item) => sum + (item.liquidityXrp ?? 0), 0),
     [tradable],
   );
 
+  const totalVolume = useMemo(
+    () => xrplTokens.reduce((sum, item) => sum + (item.volume24hXrp ?? 0), 0),
+    [xrplTokens],
+  );
+
   const topGainer = useMemo(() => {
-    const withChange = tradable.filter((item) => item.change24h !== null);
+    const source = isMarket ? xrplTokens : tradable;
+    const withChange = source.filter((item) => item.change24h !== null);
     if (!withChange.length) return null;
     return withChange.reduce((best, item) =>
       (item.change24h ?? 0) > (best.change24h ?? 0) ? item : best,
     );
-  }, [tradable]);
+  }, [isMarket, xrplTokens, tradable]);
 
-  const tickerItems = useMemo(
-    () => [...tradable].sort((a, b) => (b.change24h ?? -Infinity) - (a.change24h ?? -Infinity)),
-    [tradable],
-  );
+  const tickerItems = useMemo(() => {
+    if (isMarket) {
+      return [...xrplTokens]
+        .sort((a, b) => (b.change24h ?? -Infinity) - (a.change24h ?? -Infinity))
+        .slice(0, 12)
+        .map((item) => ({
+          key: item.md5,
+          ticker: item.ticker,
+          price: item.priceXrp ?? 0,
+          change: item.change24h,
+          to: `${tokenPath(item)}#trade`,
+        }));
+    }
+    return [...tradable]
+      .sort((a, b) => (b.change24h ?? -Infinity) - (a.change24h ?? -Infinity))
+      .slice(0, 12)
+      .map((item) => ({
+        key: item.issuer,
+        ticker: item.ticker,
+        price: item.price ?? 0,
+        change: item.change24h,
+        to: `/token/${network}/${item.issuer}#trade`,
+      }));
+  }, [isMarket, xrplTokens, tradable, network]);
 
   return (
     <div className="trade-page">
@@ -162,9 +245,9 @@ export function TradePage() {
             The market is <em>alive.</em>
           </h1>
           <p>
-            Buy and sell Ember tokens against their XRP pools on the XRP Ledger. Prices come straight
-            from the ledger and refresh on their own. Connect with a 12 or 24 word seed phrase, a
-            family seed, a private key, or make a new wallet.
+            Buy and sell tokens against their XRP pools on the XRP Ledger. On Mainnet the list, prices
+            and 24h stats come from xrpl.to; every trade still goes straight to the ledger. Connect
+            with a 12 or 24 word seed phrase, a family seed, a private key, or make a new wallet.
           </p>
           <div className="trade-hero-actions">
             <button type="button" className="btn btn-secondary" onClick={() => setManualTick((tick) => tick + 1)}>
@@ -173,7 +256,7 @@ export function TradePage() {
             </button>
             <span className="tag tag-live">
               <span className="pulse-dot" aria-hidden="true" />
-              {netInfo.label} · auto-refresh every 15s
+              {netInfo.label} · auto-refresh every {isMarket ? '60s' : '15s'}
             </span>
           </div>
         </div>
@@ -185,18 +268,18 @@ export function TradePage() {
             {[0, 1].map((copy) => (
               <div className="trade-ticker-group" key={copy} aria-hidden={copy === 1}>
                 {tickerItems.map((item) => {
-                  const up = (item.change24h ?? 0) >= 0;
+                  const up = (item.change ?? 0) >= 0;
                   return (
                     <Link
-                      key={`${copy}-${item.issuer}`}
-                      to={`/token/${network}/${item.issuer}#trade`}
+                      key={`${copy}-${item.key}`}
+                      to={item.to}
                       className="trade-ticker-item"
                       tabIndex={copy === 1 ? -1 : undefined}
                     >
                       <strong>${item.ticker}</strong>
-                      <span>{formatPrice(item.price ?? 0)} XRP</span>
-                      <span className={item.change24h === null ? 'ticker-flat' : up ? 'ticker-up' : 'ticker-down'}>
-                        {changeText(item.change24h)}
+                      <span>{formatPrice(item.price)} XRP</span>
+                      <span className={item.change === null ? 'ticker-flat' : up ? 'ticker-up' : 'ticker-down'}>
+                        {changeText(item.change)}
                       </span>
                     </Link>
                   );
@@ -211,14 +294,14 @@ export function TradePage() {
         <div className="container">
           <div className="trade-facts" aria-label={`Market facts for ${netInfo.label}`}>
             <div className="presale-stat">
-              <span>Tokens in pools</span>
-              <strong>{loading ? '—' : tradable.length}</strong>
+              <span>Tokens listed</span>
+              <strong>{loading ? '—' : isMarket ? formatCompact(xrplTotal || xrplTokens.length) : tradable.length}</strong>
               <small>on {netInfo.label}</small>
             </div>
             <div className="presale-stat">
-              <span>XRP in pools</span>
-              <strong>{loading ? '—' : `${formatXrp(totalLiquidity)} XRP`}</strong>
-              <small>ready to trade</small>
+              <span>24h volume</span>
+              <strong>{loading ? '—' : `${formatXrp(isMarket ? totalVolume : totalLiquidity)} XRP`}</strong>
+              <small>{isMarket ? 'in the listed tokens' : 'in Ember pools'}</small>
             </div>
             <div className="presale-stat">
               <span>Top 24h mover</span>
@@ -246,8 +329,8 @@ export function TradePage() {
             {!connection && (
               <div className="bag-empty">
                 <p>
-                  Connect a wallet to see your XRP and Ember tokens in one place. Import a seed
-                  phrase, family seed or private key, or make a fresh wallet in the tab.
+                  Connect a wallet to see your XRP and tokens in one place. Import a seed phrase,
+                  family seed or private key, or make a fresh wallet in the tab.
                 </p>
                 <button type="button" className="btn btn-primary" onClick={() => setWalletOpen(true)}>
                   <Wallet size={15} aria-hidden="true" />
@@ -279,7 +362,7 @@ export function TradePage() {
                     <strong>{formatXrp(portfolio.xrpBalance)} XRP</strong>
                   </div>
                   <div>
-                    <span>Ember tokens</span>
+                    <span>Tokens held</span>
                     <strong>{portfolio.holdings.length}</strong>
                   </div>
                 </div>
@@ -289,7 +372,7 @@ export function TradePage() {
                     {portfolio.holdings.map((holding) => (
                       <Link
                         key={holding.issuer}
-                        to={`/token/${network}/${holding.issuer}#trade`}
+                        to={`/token/${network}/${holding.issuer}?currency=${encodeURIComponent(holding.currencyCode)}#trade`}
                         className="bag-row"
                       >
                         <TokenMark
@@ -312,7 +395,7 @@ export function TradePage() {
                   </div>
                 ) : (
                   <p className="trade-note">
-                    No Ember tokens in this wallet yet. Pick a token below and buy your first bag.
+                    No tokens in this wallet yet. Pick a token below and buy your first bag.
                   </p>
                 )}
               </>
@@ -327,13 +410,14 @@ export function TradePage() {
               </h2>
             </div>
             <p className="section-lede">
-              Every price is the live XRP pool ratio on {netInfo.label}. The chart grows from pool
-              reads, so longer history means a bigger picture.
+              {isMarket
+                ? 'Hot, trending, new and all tokens on the XRP Ledger. Prices, volume and 24h change come from xrpl.to. Your trade uses the live pool at the moment you sign it.'
+                : `Every price is the live XRP pool ratio on ${netInfo.label}. The chart grows from pool reads, so longer history means a bigger picture.`}
             </p>
           </div>
 
           <div className="market-toolbar">
-            {tradable.length > 0 && (
+            {(isMarket ? xrplTokens.length > 0 : tradable.length > 0) && (
               <label className="search-field">
                 <Search size={16} aria-hidden="true" />
                 <input
@@ -350,18 +434,35 @@ export function TradePage() {
                 )}
               </label>
             )}
-            <div className="chip-row" role="group" aria-label="Sort tokens">
-              {SORTS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`chip ${sort === item.id ? 'active' : ''}`}
-                  onClick={() => setSort(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            {isMarket ? (
+              <div className="chip-row" role="tablist" aria-label="Market category">
+                {MARKET_SORTS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={category === item.id}
+                    className={`chip ${category === item.id ? 'active' : ''}`}
+                    onClick={() => setCategory(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="chip-row" role="group" aria-label="Sort tokens">
+                {SORTS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`chip ${sort === item.id ? 'active' : ''}`}
+                    onClick={() => setSort(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {error && (
@@ -382,6 +483,37 @@ export function TradePage() {
                 </div>
               ))}
             </div>
+          ) : isMarket ? (
+            visibleMarket.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-icon">
+                  <Search size={24} aria-hidden="true" />
+                </span>
+                <h3>No tokens match “{query}”.</h3>
+                <p>Try a different name or ticker.</p>
+                <button type="button" className="btn btn-secondary" onClick={() => setQuery('')}>
+                  Clear search
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="market-grid">
+                  {visibleMarket.map((item) => (
+                    <MarketCard key={item.md5} token={item} linkTo={`${tokenPath(item)}#trade`} />
+                  ))}
+                </div>
+                <p className="launches-count">
+                  Showing {visibleMarket.length} of {xrplTokens.length} tokens on {netInfo.label}
+                  {xrplTotal > xrplTokens.length ? ` · ${formatCompact(xrplTotal)} tokens listed` : ''}.
+                </p>
+                <p className="xrpl-attribution">
+                  Market data by{' '}
+                  <a href="https://xrpl.to" target="_blank" rel="noreferrer">
+                    xrpl.to
+                  </a>
+                </p>
+              </>
+            )
           ) : tradable.length === 0 ? (
             <div className="empty-state">
               <span className="empty-icon">
@@ -416,7 +548,7 @@ export function TradePage() {
                   return (
                     <Link
                       key={item.issuer}
-                      to={`/token/${network}/${item.issuer}#trade`}
+                      to={`/token/${network}/${item.issuer}?currency=${encodeURIComponent(item.currencyCode)}#trade`}
                       className="market-card"
                       aria-label={`Trade ${item.name} (${item.ticker})`}
                     >

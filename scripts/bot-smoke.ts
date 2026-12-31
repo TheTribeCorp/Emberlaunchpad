@@ -1257,7 +1257,7 @@ async function main() {
   }
   console.log('PASS Claim in My tokens released the dev tokens; they are now in the wallet and in the holders list.');
 
-  /* 12. Presale (resale) flow: create, contribute, fill, launch, alerts, refund path */
+  /* 12. Presale flow: create, contribute, fill, launch, alerts, refund path */
   console.log('\n--- Presale flow: create, contribute, fill, launch, group alerts, refund ---');
   const reserveBase = BigInt(1_000_000);
   const reserveInc = BigInt(200_000);

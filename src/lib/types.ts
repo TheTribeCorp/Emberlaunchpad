@@ -267,6 +267,96 @@ export interface PortfolioHolding {
   valueXrp: number | null;
 }
 
+/* ---------- xrpl.to market data ---------- */
+
+export type XrplCategory = 'hot' | 'trending' | 'new' | 'all';
+
+export interface XrplToken {
+  md5: string;
+  issuer: string;
+  currency: string;
+  slug: string;
+  name: string;
+  ticker: string;
+  priceXrp: number | null;
+  priceUsd: number | null;
+  change5m: number | null;
+  change1h: number | null;
+  change24h: number | null;
+  change7d: number | null;
+  volume24hXrp: number | null;
+  marketcap: number | null;
+  holders: number | null;
+  tvl: number | null;
+  createdAt: string | null;
+  logoUrl: string | null;
+  verified: boolean;
+  tags: string[];
+}
+
+export interface XrplTokenList {
+  category: XrplCategory;
+  total: number;
+  updatedAt: string;
+  tokens: XrplToken[];
+  attribution: string;
+}
+
+export interface XrplTokenDetail extends XrplToken {
+  description: string;
+  supply: string | null;
+  mintSupply: string | null;
+  creator: string | null;
+  creatorHoldingPercent: number | null;
+  ammAccount: string | null;
+  ammCreator: string | null;
+  ammXrp: number | null;
+  ammLockedPercent: number | null;
+  lpBurnedPercent: number | null;
+  tradingFee: number | null;
+  top10Percent: number | null;
+  origin: string | null;
+  tokenType: string | null;
+  website: string | null;
+  twitter: string | null;
+  telegram: string | null;
+}
+
+export interface XrplTokenDetailResponse {
+  token: XrplTokenDetail;
+  attribution: string;
+}
+
+/** [time (ms), open, high, low, close, volume] */
+export type OhlcCandle = [number, number, number, number, number, number];
+
+export interface OhlcResponse {
+  id: string;
+  range: string;
+  interval: string;
+  resolution: number | null;
+  vsCurrency: string;
+  candles: OhlcCandle[];
+  attribution: string;
+}
+
+export interface XrplTrade {
+  hash: string;
+  account: string;
+  side: 'buy' | 'sell';
+  price: number | null;
+  xrp: number | null;
+  tokens: number | null;
+  time: string | null;
+  isAmm: boolean;
+}
+
+export interface XrplHistoryResponse {
+  md5: string;
+  trades: XrplTrade[];
+  attribution: string;
+}
+
 export interface PortfolioResponse {
   network: NetworkKey;
   address: string;

@@ -72,6 +72,7 @@ import { getPortfolio, loadMarket } from './market.mjs';
 import { postTokenListing } from './channel.mjs';
 import { syncTokenToRegistrySafe } from './toml-registry.mjs';
 import { startRegistrySync } from './registry-sync.mjs';
+import * as xrplTo from './xrplto.mjs';
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 8787);
@@ -767,7 +768,7 @@ app.post('/api/escrow/:id/claim', requireSession('escrow'), async (req, res) => 
   res.json({ escrow: escrowView(updated) });
 });
 
-/* ---------- Presales (resale launches) ---------- */
+/* ---------- Presales ---------- */
 
 function presaleSetupView(setup) {
   return {
@@ -923,6 +924,119 @@ app.get('/api/fund/:id/qr.svg', async (req, res) => {
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.send(svg);
+});
+
+/* ---------- xrpl.to market data (lists, charts, trades) ---------- */
+
+function xrplToFailure(error) {
+  console.warn('[xrpl.to]', error?.message ?? error);
+  return new ApiError(502, 'Could not read market data from xrpl.to. Try again.');
+}
+
+app.get('/api/xrplto/tokens', async (req, res) => {
+  const category = String(req.query.category ?? 'hot').toLowerCase();
+  if (!['hot', 'trending', 'new', 'all'].includes(category)) throw new ApiError(400, 'Unknown category.');
+  try {
+    res.json(await xrplTo.listTokens(category, Number(req.query.limit ?? 48)));
+  } catch (error) {
+    throw xrplToFailure(error);
+  }
+});
+
+app.get('/api/xrplto/token/:id', async (req, res) => {
+  try {
+    res.json(await xrplTo.getTokenDetail(req.params.id));
+  } catch (error) {
+    if (/not found/i.test(error?.message ?? '')) throw new ApiError(404, 'Token not found.');
+    throw xrplToFailure(error);
+  }
+});
+
+app.get('/api/xrplto/ohlc/:id', async (req, res) => {
+  const range = String(req.query.range ?? '1D');
+  const interval = req.query.interval ? String(req.query.interval) : undefined;
+  const vsCurrency = String(req.query.vs_currency ?? 'XRP');
+  const pairs = [
+    [range, ['1D', '5D', '7D', '1M', '3M', '1Y', '5Y', 'ALL']],
+    [vsCurrency, ['XRP', 'USD', 'EUR', 'JPY', 'CNH']],
+  ];
+  for (const [value, allowed] of pairs) {
+    if (!allowed.includes(value.toUpperCase())) throw new ApiError(400, 'Unknown chart range.');
+  }
+  if (interval && !['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'].includes(interval)) {
+    throw new ApiError(400, 'Unknown chart interval.');
+  }
+  try {
+    res.json(await xrplTo.getOhlc(req.params.id, { range, interval, vsCurrency }));
+  } catch (error) {
+    throw xrplToFailure(error);
+  }
+});
+
+app.get('/api/xrplto/history', async (req, res) => {
+  let md5 = String(req.query.md5 ?? '').toLowerCase();
+  if (!/^[a-f0-9]{32}$/.test(md5)) {
+    const issuer = String(req.query.issuer ?? '');
+    const currency = String(req.query.currency ?? '');
+    if (!isAddress(issuer) || !currency) throw new ApiError(400, 'Enter a valid token.');
+    md5 = xrplTo.tokenMd5(issuer, currency);
+  }
+  try {
+    res.json(await xrplTo.getHistory(md5, Number(req.query.limit ?? 25)));
+  } catch (error) {
+    throw xrplToFailure(error);
+  }
+});
+
+app.get('/api/xrplto/thumb/:md5', async (req, res) => {
+  try {
+    const image = await xrplTo.getThumb(req.params.md5, Number(req.query.w ?? 128));
+    res.setHeader('Content-Type', image.type);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(image.buffer);
+  } catch {
+    throw new ApiError(404, 'Thumbnail not available.');
+  }
+});
+
+/* ---------- One live AMM pool (for tokens outside the Ember registry) ---------- */
+
+app.get('/api/pool', async (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  const issuer = String(req.query.issuer ?? '');
+  const currency = String(req.query.currency ?? '');
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (!isAddress(issuer)) throw new ApiError(400, 'Enter a valid issuer address.');
+  if (!currency) throw new ApiError(400, 'Token currency is missing.');
+  try {
+    const result = await rpc(network, 'amm_info', [
+      { asset: { currency: 'XRP' }, asset2: { currency, issuer }, ledger_index: 'validated' },
+    ]);
+    const amm = result?.amm;
+    if (!amm) throw new ApiError(404, 'This token has no XRP pool.');
+    const xrpDrops = Number(amm.amount);
+    const tokenReserve = Number(amm.amount2?.value);
+    const tradingFee = Number(amm.trading_fee ?? 0);
+    res.json({
+      network,
+      issuer,
+      currencyCode: currency,
+      price: xrpDrops > 0 && tokenReserve > 0 ? xrpDrops / 1_000_000 / tokenReserve : null,
+      liquidityXrp: xrpDrops / 1_000_000,
+      poolXrpDrops: String(xrpDrops),
+      poolTokens: String(tokenReserve),
+      tradingFee,
+      feeRate: Math.min(0.01, Math.max(0, tradingFee / 100_000)),
+      change24h: null,
+      spark: [],
+    });
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (/ammNotFound|entryNotFound|actNotFound/i.test(String(error?.rpcCode ?? error?.message ?? ''))) {
+      throw new ApiError(404, 'This token has no XRP pool.');
+    }
+    throw new ApiError(502, 'Could not read the pool from the XRP Ledger. Try again.');
+  }
 });
 
 app.use('/api', (_req, _res, next) => next(new ApiError(404, 'API route not found.')));

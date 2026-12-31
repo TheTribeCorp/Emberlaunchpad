@@ -1,5 +1,5 @@
 /**
- * Ember presale (resale) launches.
+ * Ember presale launches.
  *
  * A presale raises XRP from contributors into a per-presale escrow account that
  * the developer does not control. At the end:

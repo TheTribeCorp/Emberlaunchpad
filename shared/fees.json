@@ -12,6 +12,6 @@
   "presaleMaxDurationHours": 720,
   "presaleMilestones": [25, 50, 100],
   "presaleMinContributionXrp": "0.1",
-  "note": "Instant launch: the launch fee is 10% of the XRP added to the AMM pool, paid on top of the pool liquidity and sent to the Ember fee wallet. Presale (resale): a flat 2 XRP service fee is paid to the fee wallet to make the presale live. The developer earns 0.5% of every bot trade on their token. The AMM trading fee chosen at launch can be up to 1%.",
+  "note": "Instant launch: the launch fee is 10% of the XRP added to the AMM pool, paid on top of the pool liquidity and sent to the Ember fee wallet. Presale: a flat 2 XRP service fee is paid to the fee wallet to make the presale live. The developer earns 0.5% of every bot trade on their token. The AMM trading fee chosen at launch can be up to 1%.",
   "feeAddress": "rUBW49wUTbugVzi9riMBW31GSa4SiCMBs9"
 }

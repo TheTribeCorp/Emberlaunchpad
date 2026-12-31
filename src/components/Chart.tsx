@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { formatPrice } from '../lib/tokens';
+import type { OhlcCandle } from '../lib/types';
 
 function scalePoints(points: number[], width: number, height: number, padX: number, padY: number) {
   const min = Math.min(...points);
@@ -50,6 +51,79 @@ export function Sparkline({ points, positive }: ChartProps) {
         vectorEffect="non-scaling-stroke"
       />
     </svg>
+  );
+}
+
+/** OHLC candlestick chart, fed by the xrpl.to candle API. */
+export function CandleChart({ candles, currency = 'XRP' }: { candles: OhlcCandle[]; currency?: string }) {
+  const width = 560;
+  const height = 210;
+  const padX = 6;
+  const padY = 12;
+  const volumeHeight = 34;
+  const priceBottom = height - volumeHeight - 6;
+
+  if (candles.length === 0) {
+    return (
+      <div className="price-chart price-chart-empty" role="img" aria-label="No chart data yet">
+        <span>No trades yet. The chart starts when the first trade is made.</span>
+      </div>
+    );
+  }
+
+  const lows = candles.map((c) => c[3]);
+  const highs = candles.map((c) => c[2]);
+  const volumes = candles.map((c) => c[5]);
+  const min = Math.min(...lows);
+  const max = Math.max(...highs);
+  const span = max - min || max || 1;
+  const maxVolume = Math.max(...volumes, 0) || 1;
+  const slot = (width - padX * 2) / candles.length;
+  const bodyWidth = Math.max(1.5, slot * 0.62);
+  const yFor = (value: number) => padY + (1 - (value - min) / span) * (priceBottom - padY);
+  const upColor = '#c7f36e';
+  const downColor = '#ff7369';
+  const last = candles[candles.length - 1];
+  const up = last[4] >= last[1];
+
+  return (
+    <div className={`price-chart candle-chart ${up ? 'chart-up' : 'chart-down'}`}>
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`Price candles in ${currency}`}>
+        {candles.map(([time, open, high, low, close, volume], index) => {
+          const x = padX + slot * index + slot / 2;
+          const rising = close >= open;
+          const color = rising ? upColor : downColor;
+          const bodyTop = yFor(Math.max(open, close));
+          const bodyBottom = yFor(Math.min(open, close));
+          const barHeight = Math.max(0.6, (volume / maxVolume) * volumeHeight);
+          return (
+            <g key={time}>
+              <line x1={x} x2={x} y1={yFor(high)} y2={yFor(low)} stroke={color} strokeWidth="1" />
+              <rect
+                x={x - bodyWidth / 2}
+                y={bodyTop}
+                width={bodyWidth}
+                height={Math.max(1, bodyBottom - bodyTop)}
+                fill={color}
+                opacity={rising ? 0.95 : 0.85}
+              />
+              <rect
+                x={x - bodyWidth / 2}
+                y={height - barHeight}
+                width={bodyWidth}
+                height={barHeight}
+                fill={color}
+                opacity="0.3"
+              />
+            </g>
+          );
+        })}
+      </svg>
+      <div className="price-chart-axis">
+        <span>High {formatPrice(max)} {currency}</span>
+        <span>Low {formatPrice(min)} {currency}</span>
+      </div>
+    </div>
   );
 }
 

@@ -11,7 +11,7 @@
       "rewardTicker": "EMBER",
       "rewardCurrency": "454D424552000000000000000000000000000000",
       "rewardIssuer": "r3hgE8Uu6T45FZgonYGZePWn5vZNaVBahF",
-      "rewardBudget": "250000",
+      "rewardBudget": "500000",
       "durationDays": 30,
       "season": 1,
       "tokenTrustLimit": "1000000000"

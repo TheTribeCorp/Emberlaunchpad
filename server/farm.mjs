@@ -19,6 +19,7 @@ import {
   listFarmClaims,
   listPendingFarmClaims,
   reserveFarmClaim,
+  updateFarmCampaignBudget,
   updateFarmCampaignLastSync,
 } from './db.mjs';
 import {
@@ -164,12 +165,20 @@ function getRewardWallet() {
 }
 
 function getOrCreateCampaign(pool) {
-  const existing = getFarmCampaign(pool.id);
-  if (existing) return existing;
-
   const runtime = runtimeConfig(pool);
   if (runtime.budgetMicros <= 0n || runtime.durationMs <= 0) {
     throw new ApiError(500, 'The reward campaign is not configured correctly.');
+  }
+
+  const existing = getFarmCampaign(pool.id);
+  if (existing) {
+    // Before anyone registers, the season budget can follow the configured value.
+    const budgetText = runtime.budgetMicros.toString();
+    if (existing.reward_budget_micros !== budgetText && listFarmAccounts(pool.id).length === 0) {
+      updateFarmCampaignBudget(pool.id, budgetText);
+      return getFarmCampaign(pool.id);
+    }
+    return existing;
   }
   const now = Date.now();
   return insertFarmCampaign({

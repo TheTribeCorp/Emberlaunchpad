@@ -71,6 +71,7 @@ import { getFeeInfo } from './fees.mjs';
 import { getPortfolio, loadMarket } from './market.mjs';
 import { postTokenListing } from './channel.mjs';
 import { syncTokenToRegistrySafe } from './toml-registry.mjs';
+import { startRegistrySync } from './registry-sync.mjs';
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 8787);
@@ -976,4 +977,5 @@ app.use((error, _req, res, _next) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Ember API listening on http://0.0.0.0:${PORT}`);
   console.log(`Networks: ${Object.values(NETWORK_MAP).map((n) => n.label).join(', ')}`);
+  startRegistrySync();
 });

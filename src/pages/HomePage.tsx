@@ -125,7 +125,10 @@ export function HomePage() {
                 Launch a token
                 <ArrowUpRight size={18} aria-hidden="true" />
               </Link>
-              <Link to="/presale" className="btn btn-secondary btn-lg">
+              <Link to="/trade" className="btn btn-secondary btn-lg">
+                Trade tokens
+              </Link>
+              <Link to="/presale" className="btn btn-ghost btn-lg">
                 Create a presale
               </Link>
               <a href="#launches" className="btn btn-ghost btn-lg">
@@ -357,7 +360,7 @@ export function HomePage() {
               <div>
                 <span>01</span>
                 <strong>Connect</strong>
-                <p>Import a seed phrase or private key.</p>
+                <p>Use a seed phrase, private key, or make a new wallet.</p>
               </div>
               <div>
                 <span>02</span>
@@ -405,8 +408,9 @@ export function HomePage() {
               <div>
                 <h3>Your keys stay yours</h3>
                 <p>
-                  Import a seed phrase or private key. Imported keys stay in the
-                  browser tab, are never sent to Ember, and are cleared on refresh or disconnect.
+                  Import a 12 or 24 word seed phrase, a family seed or a private key, or make a
+                  new wallet. Keys stay in the browser tab, are never sent to Ember, and are
+                  cleared on refresh or disconnect.
                 </p>
               </div>
             </article>

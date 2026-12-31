@@ -94,6 +94,59 @@ export async function verifyFeePaymentOnChain({ network, hash, owner, feeAddress
   return { hash: tx.hash ?? hash, feeDrops: String(feeDrops) };
 }
 
+/**
+ * Confirm a website trade is real and return its XRP value for the earnings record.
+ * The developer fee payment must be validated, sent by the trader to the token
+ * owner, and match the fee amount. The trade must be a validated OfferCreate by
+ * the same wallet on the same token.
+ */
+export async function verifyDevTradeOnChain({ network, side, issuer, currencyCode, traderAddress, owner, feeDrops, feeTxHash, tradeTxHash }) {
+  let feeTx;
+  try {
+    feeTx = await rpc(network, 'tx', [{ transaction: feeTxHash }]);
+  } catch (error) {
+    throw new ApiError(422, `The fee payment could not be read from the ledger. ${error.message}`);
+  }
+  if (feeTx.validated !== true) throw new ApiError(422, 'The fee payment is not validated on the ledger yet.');
+  if (feeTx.meta?.TransactionResult !== 'tesSUCCESS') throw new ApiError(422, 'The fee payment did not succeed on the ledger.');
+  if (feeTx.TransactionType !== 'Payment') throw new ApiError(422, 'The fee transaction is not a payment.');
+  if (feeTx.Account !== traderAddress) throw new ApiError(422, 'The fee payment was not sent by the trader wallet.');
+  if (feeTx.Destination !== owner) throw new ApiError(422, 'The fee payment was sent to the wrong address.');
+  if (typeof feeTx.Amount !== 'string' || String(feeTx.Amount) !== String(feeDrops)) {
+    throw new ApiError(422, 'The fee payment amount does not match the developer fee.');
+  }
+
+  let tradeTx;
+  try {
+    tradeTx = await rpc(network, 'tx', [{ transaction: tradeTxHash }]);
+  } catch (error) {
+    throw new ApiError(422, `The trade could not be read from the ledger. ${error.message}`);
+  }
+  if (tradeTx.validated !== true) throw new ApiError(422, 'The trade is not validated on the ledger yet.');
+  if (tradeTx.meta?.TransactionResult !== 'tesSUCCESS') throw new ApiError(422, 'The trade did not succeed on the ledger.');
+  if (tradeTx.TransactionType !== 'OfferCreate') throw new ApiError(422, 'The trade transaction is not an offer.');
+  if (tradeTx.Account !== traderAddress) throw new ApiError(422, 'The trade was not sent by the trader wallet.');
+  const issuedMatches = (value) => value && value.currency === currencyCode && value.issuer === issuer;
+  if (side === 'buy') {
+    if (!issuedMatches(tradeTx.TakerPays)) throw new ApiError(422, 'The trade is not a buy of this token.');
+    const tradeXrpDrops = BigInt(tradeTx.TakerGets);
+    return { tradeXrpDrops, resolvedFeeDrops: BigInt(feeDrops) };
+  }
+  if (!issuedMatches(tradeTx.TakerGets)) throw new ApiError(422, 'The trade is not a sell of this token.');
+  // For a sell, the XRP received is the change in the trader's XRP balance.
+  let balanceChange = 0n;
+  for (const node of tradeTx.meta?.AffectedNodes ?? []) {
+    const data = node.ModifiedNode ?? node.DeletedNode ?? node.CreatedNode;
+    if (!data || data.LedgerEntryType !== 'AccountRoot') continue;
+    const account = data.FinalFields?.Account ?? data.NewFields?.Account;
+    if (account !== traderAddress) continue;
+    const before = BigInt(data.PreviousFields?.Balance ?? data.FinalFields?.Balance ?? '0');
+    const after = BigInt(data.FinalFields?.Balance ?? '0');
+    if (after > before) balanceChange = after - before;
+  }
+  return { tradeXrpDrops: balanceChange, resolvedFeeDrops: BigInt(feeDrops) };
+}
+
 function isBlackholed(accountData) {
   const flags = Number(accountData?.Flags ?? 0) >>> 0;
   return (

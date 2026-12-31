@@ -300,6 +300,17 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_presale_contrib_presale ON presale_contributions(presale_id);
   CREATE INDEX IF NOT EXISTS idx_presale_contrib_user ON presale_contributions(telegram_user_id, network);
+
+  CREATE TABLE IF NOT EXISTS price_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    network TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    price TEXT NOT NULL,
+    liquidity_drops TEXT NOT NULL DEFAULT '0',
+    token_reserve TEXT NOT NULL DEFAULT '0'
+  );
+  CREATE INDEX IF NOT EXISTS idx_price_snapshots_token ON price_snapshots(network, issuer, ts);
 `);
 
 function ensureColumn(table, name, ddl) {
@@ -754,6 +765,10 @@ export function insertDevEarning(earning) {
     earning.txHash ?? null,
     earning.createdAt ?? new Date().toISOString(),
   );
+}
+
+export function getDevEarningByTxHash(network, txHash) {
+  return db.prepare('SELECT * FROM dev_earnings WHERE network = ? AND tx_hash = ?').get(network, txHash) ?? null;
 }
 
 export function listDevEarningsByOwner(owner, network) {
@@ -1229,4 +1244,33 @@ export function saveExternalTokenAlias(alias, tokenId) {
     `INSERT INTO external_token_aliases (alias, token_id, created_at) VALUES (?, ?, ?)
      ON CONFLICT(alias) DO UPDATE SET token_id = excluded.token_id`,
   ).run(alias, tokenId, new Date().toISOString());
+}
+
+/* ---------- Price snapshots (market charts) ---------- */
+
+export function insertPriceSnapshot({ network, issuer, ts, price, liquidityDrops, tokenReserve }) {
+  db.prepare(
+    `INSERT INTO price_snapshots (network, issuer, ts, price, liquidity_drops, token_reserve)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(network, issuer, ts, String(price), String(liquidityDrops ?? '0'), String(tokenReserve ?? '0'));
+}
+
+/** Snapshots for one token, oldest first. */
+export function listPriceSnapshots(network, issuer, sinceTs) {
+  return db
+    .prepare(
+      'SELECT ts, price, liquidity_drops, token_reserve FROM price_snapshots WHERE network = ? AND issuer = ? AND ts >= ? ORDER BY ts ASC',
+    )
+    .all(network, issuer, sinceTs);
+}
+
+export function getLatestPriceSnapshotTs(network, issuer) {
+  const row = db
+    .prepare('SELECT MAX(ts) AS ts FROM price_snapshots WHERE network = ? AND issuer = ?')
+    .get(network, issuer);
+  return row && row.ts !== null && row.ts !== undefined ? Number(row.ts) : null;
+}
+
+export function prunePriceSnapshots(beforeTs) {
+  db.prepare('DELETE FROM price_snapshots WHERE ts < ?').run(beforeTs);
 }

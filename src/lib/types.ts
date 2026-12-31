@@ -191,3 +191,52 @@ export interface ReserveInfo {
   incDrops: string;
   live: boolean;
 }
+
+export interface MarketToken {
+  network: NetworkKey;
+  issuer: string;
+  ticker: string;
+  name: string;
+  logoUrl: string | null;
+  currencyCode: string;
+  owner: string;
+  source: string;
+  createdAt: string;
+  /** XRP per token in the AMM pool, or null when the pool cannot be read. */
+  price: number | null;
+  liquidityXrp: number | null;
+  poolXrpDrops: string | null;
+  poolTokens: string | null;
+  tradingFee: number | null;
+  feeRate: number | null;
+  change24h: number | null;
+  spark: number[];
+}
+
+export interface MarketResponse {
+  network: NetworkKey;
+  updatedAt: string;
+  tokens: MarketToken[];
+}
+
+export interface PortfolioHolding {
+  issuer: string;
+  ticker: string;
+  name: string;
+  logoUrl: string | null;
+  currencyCode: string;
+  balance: string;
+  price: number | null;
+  valueXrp: number | null;
+}
+
+export interface PortfolioResponse {
+  network: NetworkKey;
+  address: string;
+  exists: boolean;
+  xrpBalance: string;
+  xrpDrops: string;
+  ownerCount: number;
+  holdings: PortfolioHolding[];
+  totalValueXrp: number;
+}

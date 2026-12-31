@@ -26,6 +26,8 @@ interface WalletContextValue {
   reserves: ReserveInfo;
   connecting: boolean;
   importWallet: (secret: string) => Promise<void>;
+  /** Make a new wallet in this tab from 12 or 24 fresh words. Returns the seed phrase once. */
+  createWallet: (wordCount: 12 | 24) => Promise<{ mnemonic: string; address: string }>;
   disconnect: () => Promise<void>;
   refreshAccount: () => void;
 }
@@ -206,6 +208,34 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     [network, toast],
   );
 
+  const createWallet = useCallback(
+    async (wordCount: 12 | 24) => {
+      setConnecting(true);
+      try {
+        const [{ Wallet }, { generateMnemonic }, { wordlist }] = await Promise.all([
+          import('xrpl'),
+          import('@scure/bip39'),
+          import('@scure/bip39/wordlists/english.js'),
+        ]);
+        const mnemonic = generateMnemonic(wordlist, wordCount === 24 ? 256 : 128);
+        const wallet = Wallet.fromMnemonic(mnemonic);
+        setConnection({
+          kind: 'local',
+          address: wallet.address,
+          network,
+          wallet,
+          source: `new ${wordCount}-word wallet`,
+        });
+        return { mnemonic, address: wallet.address };
+      } catch {
+        throw new Error('Could not create a wallet. Reload the page and try again.');
+      } finally {
+        setConnecting(false);
+      }
+    },
+    [network, toast],
+  );
+
   const disconnect = useCallback(async () => {
     setConnection(null);
     setBalanceXrp(null);
@@ -228,6 +258,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       reserves,
       connecting,
       importWallet,
+      createWallet,
       disconnect,
       refreshAccount,
     }),
@@ -242,6 +273,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       reserves,
       connecting,
       importWallet,
+      createWallet,
       disconnect,
       refreshAccount,
     ],

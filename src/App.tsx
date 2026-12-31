@@ -8,6 +8,7 @@ import { WalletProvider } from './lib/wallet';
 import { HomePage } from './pages/HomePage';
 
 const LaunchPage = lazy(() => import('./pages/LaunchPage'));
+const TradePage = lazy(() => import('./pages/TradePage'));
 const TokenPage = lazy(() => import('./pages/TokenPage'));
 const EditPage = lazy(() => import('./pages/EditPage'));
 const FundPage = lazy(() => import('./pages/FundPage'));
@@ -74,6 +75,7 @@ export default function App() {
                 <Routes>
                   <Route path="/" element={<HomePage />} />
                   <Route path="/launch" element={<LaunchPage />} />
+                  <Route path="/trade" element={<TradePage />} />
                   <Route path="/presale" element={<PresaleCreatePage />} />
                   <Route path="/presales" element={<PresalesPage />} />
                   <Route path="/token/:network/:issuer" element={<TokenPage />} />

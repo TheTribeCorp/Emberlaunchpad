@@ -18,6 +18,8 @@ import {
   Waves,
 } from 'lucide-react';
 import { TokenMark } from '../components/TokenMark';
+import { PriceChart } from '../components/Chart';
+import { TradePanel } from '../components/TradePanel';
 import { useToast } from '../components/Toast';
 import { apiGet } from '../lib/api';
 import {
@@ -27,6 +29,7 @@ import {
   isNetworkKey,
 } from '../lib/networks';
 import {
+  formatCompact,
   formatDate,
   formatPercent,
   formatPrice,
@@ -36,7 +39,7 @@ import {
   splitTokenSupply,
   timeAgo,
 } from '../lib/tokens';
-import type { Token, TokenTxs, TxStepId } from '../lib/types';
+import type { MarketResponse, MarketToken, Token, TokenTxs, TxStepId } from '../lib/types';
 
 const TX_ROWS: Array<{ id: TxStepId; label: string }> = [
   { id: 'fundIssuer', label: 'Fund issuer account' },
@@ -69,6 +72,8 @@ export function TokenPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [market, setMarket] = useState<MarketToken | null>(null);
+  const [marketTick, setMarketTick] = useState(0);
 
   const validParams =
     isNetworkKey(networkParam) && typeof issuer === 'string' && /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(issuer);
@@ -104,6 +109,28 @@ export function TokenPage() {
       cancelled = true;
     };
   }, [validParams, networkParam, issuer, reloadTick]);
+
+  /* Live pool price, 24h change and chart points for this token. */
+  useEffect(() => {
+    const marketNetwork = token?.network;
+    const marketIssuer = token?.issuer;
+    if (!marketNetwork || !marketIssuer) return undefined;
+    let cancelled = false;
+    const loadMarket = async () => {
+      try {
+        const result = await apiGet<MarketResponse>(`/api/market?network=${marketNetwork}`);
+        if (!cancelled) setMarket(result.tokens.find((item) => item.issuer === marketIssuer) ?? null);
+      } catch {
+        if (!cancelled) setMarket(null);
+      }
+    };
+    void loadMarket();
+    const timer = window.setInterval(() => void loadMarket(), 20_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [token?.network, token?.issuer, marketTick]);
 
   const copy = async (value: string, label: string) => {
     try {
@@ -236,7 +263,11 @@ export function TokenPage() {
             </div>
           </div>
           <div className="token-hero-actions">
-            <Link to={`/token/${token.network}/${token.issuer}/edit`} className="btn btn-primary btn-sm">
+            <a href="#trade" className="btn btn-primary btn-sm">
+              <Waves size={15} aria-hidden="true" />
+              Trade ${token.ticker}
+            </a>
+            <Link to={`/token/${token.network}/${token.issuer}/edit`} className="btn btn-secondary btn-sm">
               <PencilLine size={15} aria-hidden="true" />
               Edit metadata
             </Link>
@@ -277,6 +308,72 @@ export function TokenPage() {
 
         <div className="token-layout">
           <div className="token-main">
+            <section className="panel market-panel" id="trade">
+              <div className="panel-head">
+                <div>
+                  <span className="kicker">Live market</span>
+                  <h2>Trade ${token.ticker}.</h2>
+                </div>
+                <span className="tag tag-live">
+                  <span className="pulse-dot" aria-hidden="true" />
+                  Live from the AMM pool
+                </span>
+              </div>
+
+              <div className="market-panel-grid">
+                <div className="market-chart-col">
+                  <div className="market-quote-row">
+                    <div>
+                      <span>Price</span>
+                      <strong>{market?.price !== null && market?.price !== undefined ? `${formatPrice(market.price)} XRP` : '—'}</strong>
+                      <small>per ${token.ticker}</small>
+                    </div>
+                    <div>
+                      <span>24h change</span>
+                      <strong
+                        className={
+                          market?.change24h === null || market?.change24h === undefined
+                            ? undefined
+                            : market.change24h >= 0
+                              ? 'text-lime'
+                              : 'text-down'
+                        }
+                      >
+                        {market?.change24h === null || market?.change24h === undefined
+                          ? 'New pool'
+                          : `${market.change24h > 0 ? '+' : ''}${market.change24h.toFixed(2)}%`}
+                      </strong>
+                      <small>from pool reads</small>
+                    </div>
+                    <div>
+                      <span>Pool XRP</span>
+                      <strong>{market?.liquidityXrp != null ? `${formatXrp(market.liquidityXrp)} XRP` : '—'}</strong>
+                      <small>locked forever</small>
+                    </div>
+                    <div>
+                      <span>Pool ${token.ticker}</span>
+                      <strong>
+                        {market?.poolTokens != null
+                          ? formatCompact(Number(market.poolTokens))
+                          : formatCompact(pool.toString())}
+                      </strong>
+                      <small>in the AMM</small>
+                    </div>
+                  </div>
+                  <PriceChart
+                    points={market?.spark ?? []}
+                    positive={market?.change24h === null || market?.change24h === undefined ? null : market.change24h >= 0}
+                  />
+                  <p className="market-chart-note">
+                    The line uses one pool read per minute while the site is open. Your trade uses the
+                    live pool at the moment you sign it.
+                  </p>
+                </div>
+
+                <TradePanel token={token} market={market} onTraded={() => setMarketTick((n) => n + 1)} />
+              </div>
+            </section>
+
             <section className="panel">
               <div className="panel-head">
                 <div>

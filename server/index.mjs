@@ -44,6 +44,8 @@ import {
   getPresale,
   listPresales,
   presaleStats,
+  insertDevEarning,
+  getDevEarningByTxHash,
 } from './db.mjs';
 import {
   createPresaleDraft,
@@ -59,8 +61,10 @@ import {
   rpc,
   verifyFeePaymentOnChain,
   verifyLaunchOnChain,
+  verifyDevTradeOnChain,
 } from './chain.mjs';
 import { getFeeInfo } from './fees.mjs';
+import { getPortfolio, loadMarket } from './market.mjs';
 import { postTokenListing } from './channel.mjs';
 import { syncTokenToRegistrySafe } from './toml-registry.mjs';
 
@@ -234,6 +238,94 @@ app.get('/api/tokens/:network/:issuer', (req, res) => {
   const token = getToken(network, issuer);
   if (!token) throw new ApiError(404, 'Token not found in the Ember registry.');
   res.json({ token });
+});
+
+/* ---------- Market (live AMM prices, charts, portfolio) ---------- */
+
+app.get('/api/market', async (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  try {
+    const market = await loadMarket(network);
+    res.json({ network, ...market });
+  } catch (error) {
+    console.error('[market] could not load market:', error?.message ?? error);
+    throw new ApiError(502, 'Could not read pools from the XRP Ledger. Try again.');
+  }
+});
+
+app.get('/api/portfolio', async (req, res) => {
+  const network = String(req.query.network ?? 'mainnet');
+  const address = String(req.query.address ?? '');
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (!isAddress(address)) throw new ApiError(400, 'Enter a valid XRPL address.');
+  try {
+    res.json(await getPortfolio(network, address));
+  } catch (error) {
+    console.error('[market] could not load portfolio:', error?.message ?? error);
+    throw new ApiError(502, 'Could not read that wallet from the XRP Ledger. Try again.');
+  }
+});
+
+/* ---------- Website trade earnings ---------- */
+
+// A website trade pays the developer fee straight to the token owner. The
+// browser sends the two transaction hashes so the owner sees the fee in Earnings.
+app.post('/api/earnings', async (req, res) => {
+  const body = req.body ?? {};
+  const network = String(body.network ?? '');
+  const issuer = String(body.issuer ?? '');
+  const side = String(body.side ?? '');
+  const traderAddress = String(body.traderAddress ?? '');
+  const feeTxHash = String(body.feeTxHash ?? '').toUpperCase();
+  const tradeTxHash = String(body.txHash ?? '').toUpperCase();
+  if (!isNetwork(network)) throw new ApiError(400, 'Unknown network.');
+  if (!isAddress(issuer)) throw new ApiError(400, 'Enter a valid token issuer address.');
+  if (side !== 'buy' && side !== 'sell') throw new ApiError(400, 'Side must be buy or sell.');
+  if (!isAddress(traderAddress)) throw new ApiError(400, 'Enter a valid trader address.');
+  if (!isValidHash(feeTxHash) || !isValidHash(tradeTxHash)) throw new ApiError(400, 'Enter valid transaction hashes.');
+  const token = getToken(network, issuer);
+  if (!token) throw new ApiError(404, 'Token not found in the Ember registry.');
+  if (traderAddress === token.owner) throw new ApiError(400, 'Trading your own token has no developer fee.');
+  if (token.source === 'external' || token.owner === token.issuer) {
+    throw new ApiError(400, 'This token has no developer fee.');
+  }
+  if (getDevEarningByTxHash(network, feeTxHash)) {
+    res.json({ ok: true, recorded: false });
+    return;
+  }
+  const { tradeXrpDrops } = await verifyDevTradeOnChain({
+    network,
+    side,
+    issuer,
+    currencyCode: token.currencyCode,
+    traderAddress,
+    owner: token.owner,
+    feeDrops: String(body.feeDrops ?? '0'),
+    feeTxHash,
+    tradeTxHash,
+  });
+  try {
+    insertDevEarning({
+      id: crypto.randomUUID(),
+      network,
+      tokenId: token.id ?? null,
+      issuer: token.issuer,
+      ticker: token.ticker,
+      owner: token.owner,
+      traderTelegramUserId: null,
+      traderAddress,
+      side,
+      tradeXrpDrops: tradeXrpDrops.toString(),
+      feeDrops: String(body.feeDrops ?? '0'),
+      txHash: feeTxHash,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('[earnings] could not save website trade:', error?.message ?? error);
+    throw new ApiError(500, 'Could not save the trade to earnings.');
+  }
+  res.json({ ok: true, recorded: true });
 });
 
 const CORE_TX_KEYS = [

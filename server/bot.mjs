@@ -3622,7 +3622,7 @@ async function sendEarnings(chatId, userId, network) {
       chatId,
       `<b>Developer earnings</b>\n\n` +
         `No earnings on ${NETWORK_MAP[network].label} yet.\n\n` +
-        `You earn <b>${fmtPercent(DEV_TRADE_FEE_PERCENT)}</b> of every trade on your token made in this bot. ` +
+        `You earn <b>${fmtPercent(DEV_TRADE_FEE_PERCENT)}</b> of every trade on your token made in the bot or on the website. ` +
         'The fee is paid to your wallet with each trade.',
       [[btn('Main menu', 'menu:home')]],
     );
@@ -3651,7 +3651,7 @@ async function sendEarnings(chatId, userId, network) {
       `$${esc(entry.ticker)} — <b>${fmtDrops(entry.fee)} XRP</b> from ${entry.count} trade${entry.count === 1 ? '' : 's'}`,
     );
   }
-  lines.push('', `Rate: ${fmtPercent(DEV_TRADE_FEE_PERCENT)} of every bot trade, paid to your wallet with each trade.`);
+  lines.push('', `Rate: ${fmtPercent(DEV_TRADE_FEE_PERCENT)} of every bot and website trade, paid to your wallet with each trade.`);
   await sendMessage(chatId, lines.join('\n'), [
     [btn('Refresh', 'menu:earnings'), btn('Main menu', 'menu:home')],
   ]);

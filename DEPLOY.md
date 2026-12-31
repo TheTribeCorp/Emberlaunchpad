@@ -116,7 +116,7 @@ The website serves the farm page at `/farm`. It uses the same API server for `/a
 
 Set these variables on the website service before the season starts:
 
-- `EMBER_FARM_REWARD_SEED` = family seed of the Mainnet reward wallet. It must hold EMBER for claims and XRP for network fees. Without it, farmers keep earning and claims stay paused.
+- `EMBER_FARM_REWARD_SEED` = secret of the Mainnet reward wallet. It accepts a family seed, a 12 to 24 word seed phrase, or a private key (Ed25519 `ED` + 64 hex, or secp256k1 64 hex / `00` + 64 hex). It must hold EMBER for claims and XRP for network fees. Without it, farmers keep earning and claims stay paused.
 - `EMBER_FARM_REWARD_BUDGET` = Season 1 reward budget in EMBER. Default is `250000`. This is used only when the season is first created.
 - `EMBER_FARM_DURATION_DAYS` = Season 1 length in days. Default is `30`. This is used only when the season is first created.
 

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { Client, Wallet } from 'xrpl';
 import { ApiError, NETWORK_MAP, isAddress, isNetwork } from './config.mjs';
 import { rpc } from './chain.mjs';
@@ -102,6 +104,43 @@ export function listFarmPools() {
   }));
 }
 
+function bytesToHex(bytes) {
+  return Buffer.from(bytes).toString('hex').toUpperCase();
+}
+
+/** Derive the reward wallet from a BIP39 phrase, family seed, or raw XRPL private key. */
+export function walletFromRewardSecret(input) {
+  const clean = String(input ?? '').trim();
+  if (!clean) throw new Error('Enter a seed phrase, family seed, or private key.');
+  const words = clean.split(/\s+/);
+
+  if (words.length >= 12) {
+    if (words.length > 24) throw new Error('Seed phrases have 12 to 24 words.');
+    return Wallet.fromMnemonic(words.join(' ').toLowerCase());
+  }
+
+  if (/^s[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(clean)) {
+    return Wallet.fromSeed(clean);
+  }
+
+  const hexKey = clean.replace(/^0x/i, '');
+  if (/^ED[0-9a-fA-F]{64}$/i.test(hexKey)) {
+    const privateKey = `ED${hexKey.slice(2).toUpperCase()}`;
+    const publicKey = `ED${bytesToHex(ed25519.getPublicKey(Buffer.from(hexKey.slice(2), 'hex')))}`;
+    return new Wallet(publicKey, privateKey);
+  }
+  if (/^00[0-9a-fA-F]{64}$/i.test(hexKey)) {
+    const publicKey = bytesToHex(secp256k1.getPublicKey(Buffer.from(hexKey.slice(2), 'hex'), true));
+    return new Wallet(publicKey, hexKey.toUpperCase());
+  }
+  if (/^[0-9a-fA-F]{64}$/i.test(hexKey)) {
+    const publicKey = bytesToHex(secp256k1.getPublicKey(Buffer.from(hexKey, 'hex'), true));
+    return new Wallet(publicKey, `00${hexKey.toUpperCase()}`);
+  }
+
+  return Wallet.fromSeed(clean);
+}
+
 function getRewardWallet() {
   const seed = (process.env.EMBER_FARM_REWARD_SEED ?? '').trim();
   if (!seed) return null;
@@ -110,10 +149,10 @@ function getRewardWallet() {
 
   let wallet = null;
   try {
-    wallet = Wallet.fromSeed(seed);
+    wallet = walletFromRewardSecret(seed);
   } catch {
     if (signerCache.warnedKey !== key) {
-      console.warn('[farm] EMBER_FARM_REWARD_SEED is not a valid XRPL family seed. Claims are paused.');
+      console.warn('[farm] EMBER_FARM_REWARD_SEED is not a valid seed phrase, family seed, or private key. Claims are paused.');
     }
   }
   signerCache = {

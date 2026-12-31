@@ -97,14 +97,16 @@ The database defaults to `/data/ember.sqlite` when `/data` exists. Keep `EMBER_S
 
 ## Free website and API host: Railway
 
-Railway Free hosts the website and the API as one service. The API server serves the built website files too, so `/api` works on the same address. The repo has `railway.json`, `nixpacks.toml` and `.nvmrc`, so Railway can start it with no start command typed by hand.
+Railway Free hosts the website and the API as one service. The API server serves the built website files too, so `/api` works on the same address. The repo has `railway.json`, `nixpacks.toml` and `.nvmrc`. `.railwayignore` keeps the bot `Dockerfile` out of the upload, because Railway rejects its `VOLUME` line.
 
-1. Make an account at https://railway.com and choose **New Project → Deploy from GitHub repo**.
-2. Pick `TheTribeCorp/Emberlaunchpad`. Railway runs `npm ci --include=dev`, `npm run build` (checks and `vite build`) and `npm run start:api`.
-3. Open the service → **Settings → Networking → Generate Domain**. You get an address like `emberlaunchpad-production.up.railway.app`.
+The deploy was done from this folder with the Railway CLI (`railway up`). To send a new version, run `railway up --ci` from the repo folder again (the folder is linked to the `ember-website` service).
+
+1. Make an account at https://railway.com. A new account starts on a 30-day Trial. When the Trial ends, open https://railway.com/workspace/plans and click **Downgrade to Free** (no card). Free allows 1 project with up to 3 services, $5 of use each month, and services sleep when idle.
+2. The Free plan allows only one project. The `ember-website` service is in the existing project `victorious-perception` next to the old `EVMvolumebot` service.
+3. The service uses the Railpack builder. Railpack reads `package.json`, not `nixpacks.toml`, so set the start command in the service settings: **Settings → Deploy → Custom Start Command** = `npm run start:api`. Also set the health check path to `/api/health`. Without this, Railway runs `npm start` (the Telegram bot) and the site does not answer.
 4. Add a volume so the SQLite data survives restarts: **Settings → Volumes → Add Volume**, mount path `/data`. The server uses `/data/ember.sqlite` automatically when `/data` exists. To set it yourself, add the variable `EMBER_DB_PATH` = `/data/ember.sqlite`.
-5. Set the variable `EMBER_BOT_NETWORK` = `mainnet` or `testnet` (default is `testnet`).
-6. Health check path is `/api/health`. Railway sets `PORT`; the server listens on it.
+5. Set the variable `EMBER_BOT_NETWORK` = `mainnet` or `testnet` (default is `testnet`). Set `PORT` = `8080` and point the domain target port to `8080`.
+6. Health check path is `/api/health`.
 
 The volume starts empty. Tokens, earnings and presales show on the website only after the bot writes them to the same database. To share data with the bot, run the bot on the same volume or copy the SQLite file into `/data`.
 

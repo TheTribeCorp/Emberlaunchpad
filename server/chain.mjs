@@ -8,13 +8,18 @@ import {
 
 const reservesCache = new Map();
 
-export async function rpc(networkKey, method, params = []) {
-  const net = NETWORK_MAP[networkKey];
-  if (!net) throw new Error(`Unknown network: ${networkKey}`);
+// Extra public servers for when the main one is down or blocks the host.
+const RPC_FALLBACKS = {
+  mainnet: ['https://s1.ripple.com:51234', 'https://s2.ripple.com:51234', 'https://xrpl.ws'],
+  testnet: ['https://s.altnet.rippletest.net:51234', 'https://testnet.xrpl-labs.com'],
+  devnet: ['https://s.devnet.rippletest.net:51234'],
+};
+
+async function rpcOnce(url, method, params) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetch(net.rpc, {
+    const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method, params }),
@@ -27,12 +32,33 @@ export async function rpc(networkKey, method, params = []) {
         json.result?.error_message ?? json.error_message ?? json.result?.error ?? json.error,
       );
       error.rpcCode = json.result?.error ?? json.error;
+      // A rate limit means try another server; other RPC errors are real answers.
+      error.fromRpcServer = !/rate limit|quota/i.test(error.message);
       throw error;
     }
     return json.result;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function rpc(networkKey, method, params = []) {
+  const net = NETWORK_MAP[networkKey];
+  if (!net) throw new Error(`Unknown network: ${networkKey}`);
+  const urls = [net.rpc, ...(RPC_FALLBACKS[networkKey] ?? [])].filter(
+    (url, index, list) => url && list.indexOf(url) === index,
+  );
+  let lastError = null;
+  for (const url of urls) {
+    try {
+      return await rpcOnce(url, method, params);
+    } catch (error) {
+      lastError = error;
+      // A ledger answer such as actNotFound is a real result, not a host failure.
+      if (error.fromRpcServer && error.rpcCode) throw error;
+    }
+  }
+  throw lastError ?? new Error('No XRPL RPC server is available.');
 }
 
 /** Read live reserve values. Falls back to the well-known mainnet values if the RPC is down. */

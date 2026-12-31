@@ -933,11 +933,76 @@ function xrplToFailure(error) {
   return new ApiError(502, 'Could not read market data from xrpl.to. Try again.');
 }
 
+/* Ember mainnet launches always show at the top of the market lists, even when
+   xrpl.to does not include them in that list. */
+async function addEmberLaunches(list) {
+  const launched = listTokens('mainnet');
+  if (launched.length === 0) return list;
+  const emberByMd5 = new Map();
+  for (const token of launched) {
+    emberByMd5.set(xrplTo.tokenMd5(token.issuer, token.currencyCode), token);
+  }
+  const mark = (entry) =>
+    entry.tags.includes('Ember launch')
+      ? entry
+      : { ...entry, tags: ['Ember launch', ...entry.tags].slice(0, 6) };
+  const emberEntries = [];
+  const seen = new Set();
+  for (const entry of list.tokens) {
+    if (emberByMd5.has(entry.md5)) {
+      seen.add(entry.md5);
+      emberEntries.push(mark(entry));
+    }
+  }
+  let added = 0;
+  for (const [md5, token] of emberByMd5) {
+    if (seen.has(md5)) continue;
+    seen.add(md5);
+    let entry;
+    try {
+      const detail = await xrplTo.getTokenDetail(md5);
+      entry = mark(detail.token);
+    } catch {
+      entry = {
+        md5,
+        issuer: token.issuer,
+        currency: token.currencyCode,
+        slug: `${token.issuer}-${token.currencyCode}`,
+        name: token.name,
+        ticker: token.ticker.toUpperCase(),
+        priceXrp: null,
+        priceUsd: null,
+        change5m: null,
+        change1h: null,
+        change24h: null,
+        change7d: null,
+        volume24hXrp: null,
+        marketcap: null,
+        holders: null,
+        tvl: null,
+        createdAt: token.createdAt,
+        logoUrl: token.logoUrl,
+        verified: true,
+        tags: ['Ember launch'],
+      };
+    }
+    emberEntries.push(entry);
+    added += 1;
+  }
+  const rest = list.tokens.filter((entry) => !emberByMd5.has(entry.md5));
+  return {
+    ...list,
+    total: (list.total ?? list.tokens.length) + added,
+    tokens: [...emberEntries, ...rest],
+  };
+}
+
 app.get('/api/xrplto/tokens', async (req, res) => {
   const category = String(req.query.category ?? 'hot').toLowerCase();
   if (!xrplTo.CATEGORIES.has(category)) throw new ApiError(400, 'Unknown category.');
   try {
-    res.json(await xrplTo.listTokens(category, Number(req.query.limit ?? 48)));
+    const list = await xrplTo.listTokens(category, Number(req.query.limit ?? 48));
+    res.json(await addEmberLaunches(list));
   } catch (error) {
     throw xrplToFailure(error);
   }

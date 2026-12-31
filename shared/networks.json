@@ -4,7 +4,7 @@
     "id": 0,
     "label": "Mainnet",
     "chain": "xrpl:0",
-    "wss": "wss://xrplcluster.com",
+    "wss": "wss://s1.ripple.com:51233",
     "rpc": "https://s1.ripple.com:51234",
     "explorer": "https://livenet.xrpl.org",
     "faucet": null,

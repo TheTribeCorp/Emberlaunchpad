@@ -26,19 +26,35 @@ const MAX_SPARK_POINTS = 48;
 
 const marketCache = new Map();
 
+// Extra public servers for when the main one is down or blocks the host.
+const WS_FALLBACKS = {
+  mainnet: ['wss://s1.ripple.com:51233', 'wss://s2.ripple.com:51233', 'wss://xrpl.ws'],
+  testnet: ['wss://s.altnet.rippletest.net:51233', 'wss://testnet.xrpl-labs.com'],
+  devnet: ['wss://s.devnet.rippletest.net:51233'],
+};
+
 async function withClient(network, action) {
   if (!isNetwork(network)) throw new Error(`Unknown network: ${network}`);
-  const client = new Client(NETWORK_MAP[network].wss);
-  await client.connect();
-  try {
-    return await action(client);
-  } finally {
+  const urls = [NETWORK_MAP[network].wss, ...(WS_FALLBACKS[network] ?? [])].filter(
+    (url, index, list) => url && list.indexOf(url) === index,
+  );
+  let lastError = null;
+  for (const url of urls) {
+    const client = new Client(url);
     try {
-      await client.disconnect();
-    } catch {
-      /* ignore */
+      await client.connect();
+      return await action(client);
+    } catch (error) {
+      lastError = error;
+    } finally {
+      try {
+        await client.disconnect();
+      } catch {
+        /* ignore */
+      }
     }
   }
+  throw lastError ?? new Error('No XRPL WebSocket server is available.');
 }
 
 async function readAmm(client, token) {

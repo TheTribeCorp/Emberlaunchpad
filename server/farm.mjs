@@ -19,8 +19,8 @@ import {
   listFarmClaims,
   listPendingFarmClaims,
   reserveFarmClaim,
-  updateFarmCampaignBudget,
   updateFarmCampaignLastSync,
+  updateFarmCampaignSchedule,
 } from './db.mjs';
 import {
   allocateInterval,
@@ -172,10 +172,13 @@ function getOrCreateCampaign(pool) {
 
   const existing = getFarmCampaign(pool.id);
   if (existing) {
-    // Before anyone registers, the season budget can follow the configured value.
+    // Before anyone registers, the season budget and length can follow the configured values.
     const budgetText = runtime.budgetMicros.toString();
-    if (existing.reward_budget_micros !== budgetText && listFarmAccounts(pool.id).length === 0) {
-      updateFarmCampaignBudget(pool.id, budgetText);
+    const endsAt = existing.starts_at + runtime.durationMs;
+    const changed =
+      existing.reward_budget_micros !== budgetText || existing.ends_at !== endsAt;
+    if (changed && listFarmAccounts(pool.id).length === 0) {
+      updateFarmCampaignSchedule(pool.id, { rewardBudgetMicros: budgetText, endsAt });
       return getFarmCampaign(pool.id);
     }
     return existing;

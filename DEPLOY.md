@@ -118,7 +118,7 @@ Set these variables on the website service before the season starts:
 
 - `EMBER_FARM_REWARD_SEED` = secret of the Mainnet reward wallet. It accepts a family seed, a 12 to 24 word seed phrase, or a private key (Ed25519 `ED` + 64 hex, or secp256k1 64 hex / `00` + 64 hex). It must hold EMBER for claims and XRP for network fees. Without it, farmers keep earning and claims stay paused.
 - `EMBER_FARM_REWARD_BUDGET` = Season 1 reward budget in EMBER. Default is `500000`. This is used only when the season is first created. If the season has no registered farmers yet, the budget is updated to the configured value on the next restart.
-- `EMBER_FARM_DURATION_DAYS` = Season 1 length in days. Default is `30`. This is used only when the season is first created.
+- `EMBER_FARM_DURATION_DAYS` = Season 1 length in days. Default is `14`. This is used only when the season is first created. If the season has no registered farmers yet, the end date is updated to start date plus this length on the next restart.
 
 The API creates Season 1 when it first runs. Set the budget and length before the first start if you want values other than the defaults. Keep the `/data` volume, because reward accounts and claims are stored in SQLite.
 

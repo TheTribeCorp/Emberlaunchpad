@@ -1366,11 +1366,10 @@ export function updateFarmCampaignLastSync(id, lastSyncAt) {
   db.prepare('UPDATE farm_campaigns SET last_sync_at = ? WHERE id = ?').run(lastSyncAt, id);
 }
 
-export function updateFarmCampaignBudget(id, rewardBudgetMicros) {
-  db.prepare('UPDATE farm_campaigns SET reward_budget_micros = ? WHERE id = ?').run(
-    rewardBudgetMicros,
-    id,
-  );
+export function updateFarmCampaignSchedule(id, { rewardBudgetMicros, endsAt }) {
+  db.prepare(
+    'UPDATE farm_campaigns SET reward_budget_micros = ?, ends_at = ? WHERE id = ?',
+  ).run(rewardBudgetMicros, endsAt, id);
 }
 
 export function listFarmAccounts(campaignId) {
